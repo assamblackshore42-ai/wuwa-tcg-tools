@@ -39,56 +39,71 @@ class MotionObservation:
 
 
 class MotionDetector:
-    """Keep the pre-motion board until the entire view settles.
-
-    This first version deliberately waits for global stillness. It exposes
-    candidate boxes so camera/lighting failure cases can be tested manually.
-    """
+    """Keep each pre-motion area until its card-sized neighborhood settles."""
 
     def __init__(self, calibration: CardCalibration, settle_seconds: float = 0.25) -> None:
         self.calibration = calibration
         self.settle_seconds = settle_seconds
         self._previous: Image | None = None
         self._baseline: Image | None = None
-        self._last_motion = 0.0
-        self._armed = False
+        self._last_motion: Image | None = None
+        self._versions: Image | None = None
+        self._now = 0.0
+        self._scale = 1.0
         self.revision = 0
+
+    def _slices(self, region: Polygon) -> tuple[slice, slice]:
+        points = np.asarray(region)
+        left, top = np.floor(points.min(axis=0) * self._scale).astype(int)
+        right, bottom = np.ceil(points.max(axis=0) * self._scale).astype(int)
+        return slice(max(0, top), max(0, bottom)), slice(max(0, left), max(0, right))
+
+    def region_revision(self, region: Polygon) -> int:
+        if self._versions is None:
+            return 0
+        values = self._versions[self._slices(region)]
+        return int(values.max()) if values.size else 0
+
+    def is_region_still(self, region: Polygon) -> bool:
+        if self._last_motion is None:
+            return False
+        values = self._last_motion[self._slices(region)]
+        return bool(values.size and self._now - float(values.max()) >= self.settle_seconds)
 
     def update(self, frame: Image, now: float) -> MotionObservation:
         height, width = frame.shape[:2]
         if (width, height) != self.calibration.frame_size:
             return MotionObservation("recalibrate")
         scale = min(1.0, 640 / max(width, height))
+        self._scale = scale
+        self._now = now
         small = cv2.resize(frame, None, fx=scale, fy=scale)
         smoothed = cv2.GaussianBlur(small, (5, 5), 0)
         gray = cv2.cvtColor(smoothed, cv2.COLOR_BGR2GRAY)
         if self._previous is None:
             self._baseline = smoothed.copy()
             self._previous = gray
-            self._last_motion = now
+            self._last_motion = np.full(gray.shape, now, dtype=np.float64)
+            self._versions = np.zeros(gray.shape, dtype=np.int64)
             return MotionObservation("settling")
 
         # A changed area proportional to a card also catches small/slow motions.
         card_area = self.calibration.card_size[0] * self.calibration.card_size[1] * scale**2
         moving = cv2.absdiff(gray, self._previous) > 18
         self._previous = gray
-        if np.count_nonzero(moving) > max(8, card_area * 0.015):
-            self._last_motion = now
+        assert self._last_motion is not None and self._versions is not None
+        has_motion = np.count_nonzero(moving) > max(8, card_area * 0.015)
+        if has_motion:
             self.revision += 1
-            return MotionObservation("moving")
-        if now - self._last_motion < self.settle_seconds:
-            return MotionObservation("settling")
-
-        if not self._armed:
-            self._baseline = smoothed.copy()
-            self._armed = True
-            return MotionObservation("watching")
+            self._last_motion[moving] = now
+            self._versions[moving] = self.revision
 
         assert self._baseline is not None
         baseline_gray = cv2.cvtColor(self._baseline, cv2.COLOR_BGR2GRAY)
         difference = (cv2.absdiff(gray, baseline_gray) > 24).astype(np.uint8) * 255
         ratio = float(np.count_nonzero(difference) / difference.size)
-        if ratio > 0.65:
+        settled = now - self._last_motion >= self.settle_seconds
+        if ratio > 0.65 and bool(settled.all()):
             return MotionObservation("recalibrate", changed_ratio=ratio)
         shadow = _shadow_pixels(
             self._baseline, smoothed, max(2.0, self.calibration.card_size[0] * scale * 0.1)
@@ -97,11 +112,10 @@ class MotionDetector:
         closed = cv2.morphologyEx(difference, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
         contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         boxes: list[Polygon] = []
+        protected = np.zeros(gray.shape, dtype=bool)
         short, long = self.calibration.card_size
         for contour in sorted(contours, key=cv2.contourArea, reverse=True):
             if cv2.contourArea(contour) < max(12, card_area * 0.06):
-                continue
-            if not _card_shaped_change(contour, self.calibration.card_size, scale):
                 continue
             x, y, w, h = cv2.boundingRect(contour)
             # Expand sparse differences to a card-sized ROI, allowing rotation.
@@ -111,6 +125,13 @@ class MotionDetector:
             left, right = max(0.0, cx - half_w), min(float(width), cx + half_w)
             top, bottom = max(0.0, cy - half_h), min(float(height), cy + half_h)
             box: Polygon = ((left, top), (right, top), (right, bottom), (left, bottom))
+            if not self.is_region_still(box):
+                # Do not gradually absorb one part of a moving card into the
+                # background while another part still needs its settle time.
+                protected[self._slices(box)] = True
+                continue
+            if not _card_shaped_change(contour, self.calibration.card_size, scale):
+                continue
             # Merge overlapping proposals to avoid repeating one fragmented card.
             remaining = boxes.copy()
             for existing in remaining:
@@ -122,10 +143,10 @@ class MotionDetector:
                     box = ((left, top), (right, top), (right, bottom), (left, bottom))
                     boxes.remove(existing)
             boxes.append(box)
-        self._baseline = smoothed.copy()
-        return MotionObservation(
-            "changed" if boxes else "watching", tuple(boxes), ratio, difference
-        )
+        refresh = settled & ~protected
+        self._baseline[refresh] = smoothed[refresh]
+        state = "moving" if has_motion else "settling" if not bool(settled.all()) else "watching"
+        return MotionObservation("changed" if boxes else state, tuple(boxes), ratio, difference)
 
 
 def _overlaps(first: Polygon, second: Polygon) -> bool:

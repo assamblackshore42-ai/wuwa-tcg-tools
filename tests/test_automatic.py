@@ -115,3 +115,60 @@ def test_dark_card_artwork_is_not_suppressed_as_a_shadow() -> None:
     cv2.line(after, (85, 70), (135, 140), (100, 150, 50), 12)
     cv2.circle(after, (105, 105), 15, (190, 30, 20), -1)
     assert len(settled_change(before, after).regions) == 1
+
+
+def test_card_settles_while_distant_arm_keeps_moving() -> None:
+    detector = MotionDetector(CardCalibration.from_polygon(CARD, (320, 240)))
+    empty = board()
+    detector.update(empty, 0)
+    detector.update(empty, 0.3)
+    placed = empty.copy()
+    placed[60:150, 80:140] = 180
+    detector.update(placed, 1)
+    revision = detector.region_revision(CARD)
+    for now, x in ((1.1, 230), (1.2, 260), (1.26, 235)):
+        moving_arm = placed.copy()
+        moving_arm[20:210, x : x + 25] = (100, 160, 200)
+        result = detector.update(moving_arm, now)
+    assert result.state == "changed"
+    assert len(result.regions) == 1
+    assert detector.is_region_still(result.regions[0])
+    assert detector.region_revision(CARD) == revision
+    assert not detector.is_region_still(
+        ((225.0, 0.0), (310.0, 0.0), (310.0, 230.0), (225.0, 230.0))
+    )
+    assert detector.update(moving_arm, 1.6).regions == ()
+
+
+def test_only_the_card_that_stops_is_emitted_and_other_background_is_preserved() -> None:
+    detector = MotionDetector(CardCalibration.from_polygon(CARD, (320, 240)))
+    empty = board()
+    detector.update(empty, 0)
+    detector.update(empty, 0.3)
+    for now, x in ((1.0, 220), (1.1, 225), (1.2, 220), (1.26, 225)):
+        frame = empty.copy()
+        frame[60:150, 40:100] = 180
+        frame[60:150, x : x + 60] = (120, 180, 220)
+        result = detector.update(frame, now)
+    assert len(result.regions) == 1
+    assert result.regions[0][2][0] < 180
+    later = detector.update(frame, 1.52)
+    assert len(later.regions) == 1
+    assert later.regions[0][0][0] > 180
+    assert detector.update(frame, 1.9).regions == ()
+
+
+def test_motion_inside_card_changes_its_revision_and_restarts_its_settle_time() -> None:
+    detector = MotionDetector(CardCalibration.from_polygon(CARD, (320, 240)))
+    empty = board()
+    detector.update(empty, 0)
+    placed = empty.copy()
+    placed[60:150, 80:140] = 180
+    detector.update(placed, 1)
+    version = detector.region_revision(CARD)
+    moved = empty.copy()
+    moved[65:155, 85:145] = 180
+    detector.update(moved, 1.2)
+    assert detector.region_revision(CARD) > version
+    assert detector.update(moved, 1.3).regions == ()
+    assert detector.update(moved, 1.46).regions
