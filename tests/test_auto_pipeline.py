@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from wuwatcg_assistant.automatic import CardCalibration, MotionDetector
-from wuwatcg_assistant.card_back import fixed_card_polygon
+from wuwatcg_assistant.card_back import CardBackMode, fixed_card_polygon
 from wuwatcg_assistant.catalog import CardCatalog
 from wuwatcg_assistant.recognition import RecognitionEngine, decode_image
 from wuwatcg_assistant.ui import MainWindow
@@ -120,9 +120,12 @@ def test_changed_region_recognizes_new_card_and_ignores_unchanged_neighbor(
     window._engine = engine
     window._index_ready = True
     window._latest_frame = before
-    window._manual_frame_size = (800, 480)
     window._on_recognition_completed(window._request_id, manual)
-    window._calibrate_card()
+    window._apply_calibration(
+        CardCalibration.from_polygon(
+            manual.primary.polygon, (window._latest_frame.shape[1], window._latest_frame.shape[0])
+        )
+    )
     window._auto_mode.setCurrentIndex(2)
     with patch("wuwatcg_assistant.ui.time.monotonic", return_value=10) as clock:
         window._on_frame(before)
@@ -149,7 +152,8 @@ def test_changed_region_recognizes_new_card_and_ignores_unchanged_neighbor(
     window.close()
 
 
-def test_registered_back_is_ignored_until_real_card_is_revealed_in_place(qtbot) -> None:
+@pytest.mark.parametrize("back_mode", [CardBackMode.PATTERNED, CardBackMode.SOLID])
+def test_registered_back_is_ignored_until_real_card_is_revealed_in_place(qtbot, back_mode) -> None:
     assets = Path(__file__).resolve().parents[1] / "assets" / "cards"
     card = CardCatalog.load(assets).by_code("BP01-050")
     engine = RecognitionEngine(CardCatalog((card,)))
@@ -164,21 +168,27 @@ def test_registered_back_is_ignored_until_real_card_is_revealed_in_place(qtbot) 
     face_down[100 : 100 + height, 250:400] = np.random.default_rng(3).integers(
         45, 230, (height, 150, 3), dtype=np.uint8
     )
+    if back_mode == CardBackMode.SOLID:
+        face_down[100 : 100 + height, 250:400] = (150, 70, 45)
     window = MainWindow(engine.catalog, build_index=False)
     qtbot.addWidget(window)
     window._engine = engine
     window._index_ready = True
     window._latest_frame = face_up
-    window._manual_frame_size = (640, 480)
     window._on_recognition_completed(window._request_id, manual)
-    window._calibrate_card()
+    window._apply_calibration(
+        CardCalibration.from_polygon(
+            manual.primary.polygon, (window._latest_frame.shape[1], window._latest_frame.shape[0])
+        )
+    )
     window._latest_frame = face_down
     window._back_button.click()
-    window._recognize_region(
-        ((250.0, 100.0), (400.0, 100.0), (400.0, float(100 + height)), (250.0, float(100 + height)))
-    )
-    window._capture_back_button.click()
+    dialog = window._setup_dialog
+    dialog._mode.setCurrentIndex(1 if back_mode == CardBackMode.SOLID else 0)
+    dialog._video.set_capture_center((325.0, 100 + height / 2))
+    dialog._confirm.click()
     assert window._back_pattern is not None
+    assert window._back_pattern.mode == back_mode
     window._auto_mode.setCurrentIndex(2)
     with (
         patch("wuwatcg_assistant.ui.time.monotonic", return_value=10) as clock,

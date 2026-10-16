@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Callable
 from enum import StrEnum
 from typing import Any, override
 
@@ -42,6 +43,7 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QColorDialog,
     QComboBox,
+    QDialog,
     QDoubleSpinBox,
     QFrame,
     QHBoxLayout,
@@ -59,7 +61,7 @@ from PySide6.QtWidgets import (
 
 from .automatic import CardCalibration, MotionDetector, MotionProposal
 from .camera import CameraController
-from .card_back import CardBackPattern, extract_fixed_card, fixed_card_polygon
+from .card_back import CardBackMode, CardBackPattern, extract_fixed_card, fixed_card_polygon
 from .card_zones import automatic_card_regions, card_zone_rects
 from .catalog import CardCatalog
 from .i18n import Language, tr
@@ -983,6 +985,216 @@ class _RecognitionTask(QRunnable):
         self.signals.completed.emit(self._request_id, result)
 
 
+class _SetupDialog(QDialog):
+    """Edit a captured camera image without changing the current session."""
+
+    def __init__(
+        self,
+        parent: QWidget,
+        frame: Image,
+        language: Language,
+        latest_frame: Callable[[], Image | None],
+    ) -> None:
+        super().__init__(parent)
+        apply_match_palette(self)
+        self.setStyleSheet(MATCH_CONTROLS_STYLE)
+        self.setModal(True)
+        self.resize(840, 640)
+        self._language = language
+        self._latest_frame = latest_frame
+        self.frame = frame.copy()
+        self.frame_size = (frame.shape[1], frame.shape[0])
+        self._status_key = ""
+        self._status_values: dict[str, Any] = {}
+        layout = QVBoxLayout(self)
+        self._instructions = QLabel()
+        self._instructions.setWordWrap(True)
+        layout.addWidget(self._instructions)
+        self._options = QHBoxLayout()
+        layout.addLayout(self._options)
+        self._video = VideoWidget()
+        self._video.setMinimumSize(480, 270)
+        self._video.set_card_zones_visible(False)
+        self._video.set_frame(self.frame)
+        layout.addWidget(self._video, 1)
+        self._message = QLabel()
+        self._message.setWordWrap(True)
+        layout.addWidget(self._message)
+        buttons = QHBoxLayout()
+        self._retake = QPushButton()
+        self._retake.clicked.connect(self._retake_image)
+        buttons.addWidget(self._retake)
+        buttons.addStretch()
+        self._cancel = QPushButton()
+        self._cancel.clicked.connect(self.reject)
+        buttons.addWidget(self._cancel)
+        self._confirm = QPushButton()
+        self._confirm.setDefault(True)
+        buttons.addWidget(self._confirm)
+        layout.addLayout(buttons)
+
+    def _set_message(self, key: str, **values: Any) -> None:
+        self._status_key, self._status_values = key, values
+        self._message.setText(tr(self._language, key, **values))
+
+    def _retake_image(self) -> None:
+        frame = self._latest_frame()
+        if frame is None or (frame.shape[1], frame.shape[0]) != self.frame_size:
+            self.reject()
+            return
+        self.frame = frame.copy()
+        self._video.set_frame(self.frame)
+        self._reset_selection()
+
+    def _reset_selection(self) -> None:
+        raise NotImplementedError
+
+    def set_language(self, language: Language) -> None:
+        self._language = language
+        self._retake.setText(tr(language, "setup_retake"))
+        self._cancel.setText(tr(language, "setup_cancel"))
+        self._video.set_language(language)
+        if self._status_key:
+            self._set_message(self._status_key, **self._status_values)
+
+
+class CardSizeDialog(_SetupDialog):
+    def __init__(
+        self,
+        parent: QWidget,
+        frame: Image,
+        language: Language,
+        latest_frame: Callable[[], Image | None],
+    ) -> None:
+        super().__init__(parent, frame, language, latest_frame)
+        self.calibration: CardCalibration | None = None
+        self._video.source_region_selected.connect(self._select_region)
+        self._confirm.clicked.connect(self.accept)
+        self._reset_selection()
+        self.set_language(language)
+
+    @override
+    def _reset_selection(self) -> None:
+        self.calibration = None
+        self._video.set_selection(None)
+        self._confirm.setEnabled(False)
+        self._set_message("size_select")
+
+    def _select_region(self, region: Polygon) -> None:
+        self._video.set_selection(None, analysis_region=region)
+        try:
+            calibration = CardCalibration.from_polygon(region, self.frame_size)
+            if min(calibration.card_size) < 16:
+                raise ValueError("The card is too small")
+        except ValueError:
+            self.calibration = None
+            self._confirm.setEnabled(False)
+            self._set_message("size_invalid")
+            return
+        self.calibration = calibration
+        self._confirm.setEnabled(True)
+        self._set_message(
+            "size_selected", short=calibration.card_size[0], long=calibration.card_size[1]
+        )
+
+    @override
+    def set_language(self, language: Language) -> None:
+        super().set_language(language)
+        self.setWindowTitle(tr(language, "size_title"))
+        self._instructions.setText(tr(language, "size_instructions"))
+        self._confirm.setText(tr(language, "size_apply"))
+
+
+class CardBackDialog(_SetupDialog):
+    def __init__(
+        self,
+        parent: QWidget,
+        frame: Image,
+        language: Language,
+        latest_frame: Callable[[], Image | None],
+        calibration: CardCalibration,
+        registered: CardBackPattern | None,
+    ) -> None:
+        super().__init__(parent, frame, language, latest_frame)
+        self.pattern: CardBackPattern | None = None
+        self.region: Polygon | None = None
+        self.clear_requested = False
+        self._calibration = calibration
+        self._mode = QComboBox()
+        self._mode.addItem("", CardBackMode.PATTERNED)
+        self._mode.addItem("", CardBackMode.SOLID)
+        self._mode.setCurrentIndex(1 if registered and registered.mode == CardBackMode.SOLID else 0)
+        self._mode_label = QLabel()
+        self._mode_label.setBuddy(self._mode)
+        self._options.addWidget(self._mode_label)
+        self._options.addWidget(self._mode)
+        self._rotation_label = QLabel()
+        self._angle = QDoubleSpinBox()
+        self._angle.setRange(-180, 180)
+        self._angle.setDecimals(1)
+        self._angle.setSuffix("°")
+        self._angle.valueChanged.connect(self._video.set_capture_angle)
+        self._rotation_label.setBuddy(self._angle)
+        self._options.addWidget(self._rotation_label)
+        self._options.addWidget(self._angle)
+        self._options.addStretch()
+        self._clear = QPushButton()
+        self._clear.setEnabled(registered is not None)
+        self._clear.clicked.connect(self._clear_registration)
+        self._options.addWidget(self._clear)
+        self._video.capture_region_changed.connect(self._update_capture_button)
+        self._confirm.clicked.connect(self._capture)
+        self._reset_selection()
+        self.set_language(language)
+
+    @override
+    def _reset_selection(self) -> None:
+        self._angle.setValue(0)
+        self._video.set_capture_angle(0)
+        self._video.set_capture_size(self._calibration.card_size)
+        self._set_message("back_select")
+
+    def _update_capture_button(self) -> None:
+        self._confirm.setEnabled(self._video.capture_region_valid)
+
+    def _capture(self) -> None:
+        region = self._video.capture_region
+        if region is None or not self._video.capture_region_valid:
+            self._set_message("back_invalid")
+            return
+        try:
+            sample = extract_fixed_card(self.frame, region, self._calibration.card_size)
+            pattern = CardBackPattern(sample, self._calibration.card_size, self._mode.currentData())
+        except ValueError:
+            self._set_message(
+                "back_solid_invalid"
+                if self._mode.currentData() == CardBackMode.SOLID
+                else "back_invalid"
+            )
+            return
+        self.pattern, self.region = pattern, region
+        self.accept()
+
+    def _clear_registration(self) -> None:
+        self.clear_requested = True
+        self.accept()
+
+    @override
+    def set_language(self, language: Language) -> None:
+        super().set_language(language)
+        self.setWindowTitle(tr(language, "back_register"))
+        self._instructions.setText(tr(language, "back_dialog_instructions"))
+        self._mode_label.setText(tr(language, "back_mode"))
+        self._mode.setAccessibleName(tr(language, "back_mode"))
+        self._mode.setItemText(0, tr(language, "back_patterned"))
+        self._mode.setItemText(1, tr(language, "back_solid"))
+        self._mode.setToolTip(tr(language, "back_mode_help"))
+        self._rotation_label.setText(tr(language, "back_rotation"))
+        self._angle.setAccessibleName(tr(language, "back_rotation"))
+        self._clear.setText(tr(language, "back_clear"))
+        self._confirm.setText(tr(language, "back_capture"))
+
+
 class MainWindow(QMainWindow):
     def __init__(
         self,
@@ -1012,8 +1224,7 @@ class MainWindow(QMainWindow):
         self._back_pattern: CardBackPattern | None = None
         self._back_sample_region: Polygon | None = None
         self._back_status_key = "back_unset"
-        self._calibration_candidate: RecognitionCandidate | None = None
-        self._manual_frame_size: tuple[int, int] | None = None
+        self._setup_dialog: CardSizeDialog | CardBackDialog | None = None
         self._motion: MotionDetector | None = None
         self._motion_tick = 0.0
         self._auto_job: tuple[int, MotionDetector, Polygon, int] | None = None
@@ -1073,7 +1284,7 @@ class MainWindow(QMainWindow):
         self._status.setWordWrap(True)
         self._calibrate_button = QPushButton()
         self._calibrate_button.setEnabled(False)
-        self._calibrate_button.clicked.connect(self._calibrate_card)
+        self._calibrate_button.clicked.connect(self._open_size_dialog)
         self._auto_mode = QComboBox()
         self._auto_mode.setEnabled(False)
         self._auto_mode.currentIndexChanged.connect(self._change_auto_mode)
@@ -1083,24 +1294,8 @@ class MainWindow(QMainWindow):
         self._auto_status = QLabel()
         self._auto_status.setWordWrap(True)
         self._back_button = QPushButton()
-        self._back_button.setCheckable(True)
         self._back_button.setEnabled(False)
-        self._back_button.toggled.connect(self._toggle_back_capture)
-        self._back_rotation_label = QLabel()
-        self._back_angle = QDoubleSpinBox()
-        self._back_angle.setRange(-180, 180)
-        self._back_angle.setDecimals(1)
-        self._back_angle.setSingleStep(1)
-        self._back_angle.setSuffix("°")
-        self._back_angle.valueChanged.connect(self._video.set_capture_angle)
-        self._capture_back_button = QPushButton()
-        self._capture_back_button.clicked.connect(self._capture_back_pattern)
-        self._video.capture_region_changed.connect(self._update_back_capture_button)
-        for widget in (self._back_rotation_label, self._back_angle, self._capture_back_button):
-            widget.hide()
-        self._clear_back_button = QPushButton()
-        self._clear_back_button.setEnabled(False)
-        self._clear_back_button.clicked.connect(self._clear_back_pattern)
+        self._back_button.clicked.connect(self._open_back_dialog)
         self._back_preview = QLabel()
         self._back_status = QLabel()
         self._back_status.setWordWrap(True)
@@ -1190,23 +1385,32 @@ class MainWindow(QMainWindow):
 
         left_layout = QVBoxLayout()
         left_layout.addLayout(controls)
-        automatic_controls = QHBoxLayout()
-        automatic_controls.addWidget(self._calibrate_button)
-        automatic_controls.addWidget(self._auto_mode)
-        automatic_controls.addWidget(self._baseline_button)
-        automatic_controls.addStretch()
-        left_layout.addLayout(automatic_controls)
-        back_controls = QHBoxLayout()
-        back_controls.addWidget(self._back_button)
-        back_controls.addWidget(self._back_rotation_label)
-        back_controls.addWidget(self._back_angle)
-        back_controls.addWidget(self._capture_back_button)
-        back_controls.addWidget(self._clear_back_button)
-        back_controls.addWidget(self._back_preview)
-        back_controls.addWidget(self._back_status, 1)
-        left_layout.addLayout(back_controls)
-        left_layout.addWidget(self._auto_status)
+        controls.addWidget(self._auto_mode)
+        controls.addWidget(self._baseline_button)
         left_layout.addWidget(self._video, 1)
+        self._setup_panel = QFrame()
+        self._setup_panel.setObjectName("recognitionSetup")
+        self._setup_panel.setStyleSheet(
+            MATCH_CONTROLS_STYLE
+            + "QFrame#recognitionSetup { border: 1px solid #263448; border-radius: 10px; }"
+        )
+        setup = QVBoxLayout(self._setup_panel)
+        self._setup_title = QLabel()
+        _apply_ui_font(self._setup_title, DEFAULT_UI_BASE_FONT_PT, UiFontRole.EMPHASIS)
+        setup.addWidget(self._setup_title)
+        size_row = QHBoxLayout()
+        size_row.addWidget(self._calibrate_button)
+        self._size_status = QLabel()
+        self._size_status.setWordWrap(True)
+        size_row.addWidget(self._size_status, 1)
+        setup.addLayout(size_row)
+        back_row = QHBoxLayout()
+        back_row.addWidget(self._back_button)
+        back_row.addWidget(self._back_preview)
+        back_row.addWidget(self._back_status, 1)
+        setup.addLayout(back_row)
+        left_layout.addWidget(self._setup_panel)
+        left_layout.addWidget(self._auto_status)
         left_layout.addWidget(self._status)
         left = QWidget()
         left.setLayout(left_layout)
@@ -1263,10 +1467,10 @@ class MainWindow(QMainWindow):
         self._candidate_label.setText(tr(language, "recognition_candidates"))
         self._calibrate_button.setText(tr(language, "auto_calibrate"))
         self._back_button.setText(tr(language, "back_register"))
-        self._back_rotation_label.setText(tr(language, "back_rotation"))
-        self._back_angle.setAccessibleName(tr(language, "back_rotation"))
-        self._capture_back_button.setText(tr(language, "back_capture"))
-        self._clear_back_button.setText(tr(language, "back_clear"))
+        self._setup_title.setText(tr(language, "setup_title"))
+        self._update_size_status()
+        if self._setup_dialog is not None:
+            self._setup_dialog.set_language(language)
         self._set_back_status(self._back_status_key)
         self._baseline_button.setText(tr(language, "auto_baseline"))
         mode = max(0, self._auto_mode.currentIndex())
@@ -1378,11 +1582,15 @@ class MainWindow(QMainWindow):
 
     def _on_frame(self, frame: Image) -> None:
         self._latest_frame = frame.copy()
+        self._calibrate_button.setEnabled(True)
         self._video.set_frame(frame)
         height, width = frame.shape[:2]
+        if self._setup_dialog is not None and self._setup_dialog.frame_size != (width, height):
+            self._setup_dialog.reject()
         if self._calibration is not None and self._calibration.frame_size != (width, height):
             self._invalidate_calibration()
             self._set_auto_status("auto_recalibrate")
+            self._calibrate_button.setEnabled(True)
             return
         if self._motion is None or self._auto_mode.currentIndex() == 0:
             return
@@ -1394,6 +1602,7 @@ class MainWindow(QMainWindow):
         if observation.state == "recalibrate":
             self._invalidate_calibration()
             self._set_auto_status("auto_recalibrate")
+            self._calibrate_button.setEnabled(True)
             return
         self._discard_changed_auto_regions()
         self._motion_outlines = [
@@ -1492,29 +1701,24 @@ class MainWindow(QMainWindow):
         # Running workers finish normally; their generation/identity is checked.
 
     def _invalidate_calibration(self) -> None:
+        if self._setup_dialog is not None:
+            self._setup_dialog.reject()
         self._cancel_auto_requests()
         self._calibration = None
-        self._calibration_candidate = None
         self._motion = None
         self._calibrate_button.setEnabled(False)
         self._clear_back_pattern(reset=False)
         self._back_button.setEnabled(False)
+        self._update_size_status()
         self._auto_mode.setCurrentIndex(0)
         self._auto_mode.setEnabled(False)
         self._baseline_button.setEnabled(False)
         self._video.set_motion_regions(())
         self._set_auto_status("auto_setup")
 
-    def _calibrate_card(self) -> None:
-        if self._calibration_candidate is None or self._manual_frame_size is None:
-            return
-        try:
-            self._calibration = CardCalibration.from_polygon(
-                self._calibration_candidate.polygon, self._manual_frame_size
-            )
-        except ValueError:
-            self._set_auto_status("auto_bad_calibration")
-            return
+    def _apply_calibration(self, calibration: CardCalibration) -> None:
+        self._calibration = calibration
+        self._update_size_status()
         self._clear_back_pattern(reset=False)
         self._back_button.setEnabled(True)
         self._auto_mode.setEnabled(True)
@@ -1644,21 +1848,10 @@ class MainWindow(QMainWindow):
             self._set_auto_status("auto_uncertain")
 
     def _recognize_at(self, x: float, y: float) -> None:
-        if self._back_button.isChecked():
-            self._video.set_capture_center((x, y))
-            return
         click = (x, y)
         self._submit_recognition(click, None)
 
     def _recognize_region(self, region: Polygon) -> None:
-        if self._back_button.isChecked():
-            self._video.set_capture_center(
-                (
-                    sum(point[0] for point in region) / 4,
-                    sum(point[1] for point in region) / 4,
-                )
-            )
-            return
         center = (
             sum(point[0] for point in region) / 4,
             sum(point[1] for point in region) / 4,
@@ -1669,79 +1862,96 @@ class MainWindow(QMainWindow):
         self._back_status_key = key
         self._back_status.setText(tr(self._language, key))
 
-    def _toggle_back_capture(self, checked: bool) -> None:
-        self._auto_mode.setEnabled(not checked and self._calibration is not None)
-        for widget in (self._back_rotation_label, self._back_angle, self._capture_back_button):
-            widget.setVisible(checked)
-        if checked and self._calibration is not None:
-            if self._latest_frame is not None:
-                self._video.set_frame(self._latest_frame)
-            self._back_angle.setValue(0)
-            self._video.set_capture_angle(0)
-            self._video.set_capture_size(self._calibration.card_size)
+    def _update_size_status(self) -> None:
+        if self._calibration is None:
+            self._size_status.setText(tr(self._language, "size_unset"))
         else:
-            self._video.set_capture_size(None)
-        if checked:
-            self._auto_mode.setCurrentIndex(0)
-            self._cancel_auto_requests()
-            self._calibration_candidate = None
-            self._calibrate_button.setEnabled(False)
-            self._set_back_status("back_select")
-        else:
-            self._set_back_status("back_registered" if self._back_pattern else "back_unset")
+            short, long = self._calibration.card_size
+            self._size_status.setText(tr(self._language, "size_selected", short=short, long=long))
 
-    def _clear_back_pattern(self, _checked: bool = False, *, reset: bool = True) -> None:
+    def _open_size_dialog(self) -> None:
+        if self._latest_frame is None:
+            return
+        self._open_setup_dialog(
+            CardSizeDialog(self, self._latest_frame, self._language, lambda: self._latest_frame)
+        )
+
+    def _open_back_dialog(self) -> None:
+        if self._latest_frame is None or self._calibration is None:
+            return
+        self._open_setup_dialog(
+            CardBackDialog(
+                self,
+                self._latest_frame,
+                self._language,
+                lambda: self._latest_frame,
+                self._calibration,
+                self._back_pattern,
+            )
+        )
+
+    def _open_setup_dialog(self, dialog: CardSizeDialog | CardBackDialog) -> None:
+        if self._setup_dialog is not None:
+            dialog.deleteLater()
+            self._setup_dialog.raise_()
+            self._setup_dialog.activateWindow()
+            return
+        previous_mode = self._auto_mode.currentIndex()
+        self._setup_dialog = dialog
+        self._auto_mode.setCurrentIndex(0)
+        self._cancel_auto_requests()
+        dialog.finished.connect(
+            lambda result: self._finish_setup_dialog(dialog, previous_mode, result)
+        )
+        dialog.open()
+
+    def _finish_setup_dialog(
+        self, dialog: CardSizeDialog | CardBackDialog, previous_mode: int, result: int
+    ) -> None:
+        if self._setup_dialog is not dialog:
+            return
+        self._setup_dialog = None
+        if result == QDialog.DialogCode.Accepted:
+            if isinstance(dialog, CardSizeDialog) and dialog.calibration is not None:
+                self._apply_calibration(dialog.calibration)
+            elif isinstance(dialog, CardBackDialog) and dialog.clear_requested:
+                self._clear_back_pattern()
+                self._auto_mode.setCurrentIndex(previous_mode)
+            elif isinstance(dialog, CardBackDialog) and dialog.pattern is not None:
+                self._back_pattern = dialog.pattern
+                self._back_sample_region = dialog.region
+                sample = dialog.pattern.image
+                rgb = cv2.cvtColor(sample, cv2.COLOR_BGR2RGB)
+                h, w = rgb.shape[:2]
+                image = QImage(rgb.data, w, h, w * 3, QImage.Format.Format_RGB888)
+                self._back_preview.setPixmap(
+                    QPixmap.fromImage(image.copy()).scaled(
+                        36,
+                        54,
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                )
+                self._set_back_status("back_registered")
+                self._auto_mode.setCurrentIndex(1)
+                self._reset_auto_baseline()
+        else:
+            self._auto_mode.setCurrentIndex(previous_mode)
+            self._reset_auto_baseline()
+        dialog.deleteLater()
+
+    def _clear_back_pattern(self, *, reset: bool = True) -> None:
         self._back_pattern = None
         self._back_sample_region = None
-        self._back_button.setChecked(False)
-        self._clear_back_button.setEnabled(False)
         self._back_preview.clear()
         self._set_back_status("back_unset")
         if reset:
             self._reset_auto_baseline()
 
-    def _update_back_capture_button(self) -> None:
-        self._capture_back_button.setEnabled(self._video.capture_region_valid)
-
-    def _capture_back_pattern(self) -> None:
-        if self._latest_frame is None or self._calibration is None:
-            self._set_back_status("back_invalid")
-            return
-        region = self._video.capture_region
-        if not self._back_button.isChecked() or region is None:
-            self._set_back_status("back_invalid")
-            return
-        try:
-            sample = extract_fixed_card(self._latest_frame, region, self._calibration.card_size)
-            pattern = CardBackPattern(sample, self._calibration.card_size)
-        except ValueError:
-            self._set_back_status("back_invalid")
-            return
-        self._back_pattern = pattern
-        self._back_sample_region = region
-        rgb = cv2.cvtColor(sample, cv2.COLOR_BGR2RGB)
-        h, w = rgb.shape[:2]
-        image = QImage(rgb.data, w, h, w * 3, QImage.Format.Format_RGB888)
-        self._back_preview.setPixmap(
-            QPixmap.fromImage(image.copy()).scaled(
-                36,
-                54,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-        )
-        self._back_button.setChecked(False)
-        self._clear_back_button.setEnabled(True)
-        self._auto_mode.setCurrentIndex(1)
-        self._reset_auto_baseline()
-        self._set_back_status("back_registered")
-
     def _submit_recognition(self, click: Point, region: Polygon | None) -> None:
         if self._auto_mode.currentIndex() != 0:
             self._auto_mode.setCurrentIndex(0)
         self._cancel_auto_requests()
-        self._calibration_candidate = None
-        self._calibrate_button.setEnabled(False)
         self._last_click = click
         self._last_region = region
         self._video.set_selection(click, analysis_region=region)
@@ -1751,9 +1961,6 @@ class MainWindow(QMainWindow):
         if self._latest_frame is None:
             self._set_status("start_camera_first")
             return
-
-        height, width = self._latest_frame.shape[:2]
-        self._manual_frame_size = width, height
 
         self._request_id += 1
         task = _RecognitionTask(
@@ -1774,8 +1981,6 @@ class MainWindow(QMainWindow):
             return
         if request_id != self._request_id:
             return
-        self._calibration_candidate = result.primary if result.is_confident else None
-        self._calibrate_button.setEnabled(self._calibration_candidate is not None)
         self._display_recognition(result)
 
     def _display_recognition(self, result: RecognitionResult) -> None:

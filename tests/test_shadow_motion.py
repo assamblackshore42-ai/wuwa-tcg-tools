@@ -107,9 +107,12 @@ def test_real_card_is_confirmed_while_shadows_move_across_it(qtbot, background):
     window._engine = engine
     window._index_ready = True
     window._latest_frame = before
-    window._manual_frame_size = (800, 480)
     window._on_recognition_completed(window._request_id, manual)
-    window._calibrate_card()
+    window._apply_calibration(
+        CardCalibration.from_polygon(
+            manual.primary.polygon, (window._latest_frame.shape[1], window._latest_frame.shape[0])
+        )
+    )
     window._auto_mode.setCurrentIndex(2)
     with patch("wuwatcg_assistant.ui.time.monotonic", return_value=10) as clock:
         window._on_frame(before)
