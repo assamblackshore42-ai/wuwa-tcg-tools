@@ -203,3 +203,59 @@ def test_language_change_preserves_mode_and_multiple_frames_need_same_card(calib
                 window._request_id, RecognitionResult((candidate,), 10, True)
             )
     assert window._auto_status_key == "auto_uncertain"
+
+
+def register_test_back(window):
+    window._latest_frame[60:150, 80:140] = np.random.default_rng(8).integers(
+        40, 240, (90, 60, 3), dtype=np.uint8
+    )
+    window._back_button.click()
+    assert window._auto_mode.currentIndex() == 0
+    assert not window._auto_mode.isEnabled()
+    window._recognize_region(POLYGON)
+
+
+def test_back_capture_stores_preview_and_preserves_pattern_on_mode_change(calibrated_window):
+    window = calibrated_window
+    with patch.object(window._thread_pool, "start") as start:
+        register_test_back(window)
+        start.assert_not_called()
+    assert window._back_pattern is not None
+    assert not window._back_preview.pixmap().isNull()
+    assert window._back_status_key == "back_registered"
+    assert window._auto_mode.currentIndex() == 1
+    assert window._auto_mode.isEnabled()
+    pattern = window._back_pattern
+    window._auto_mode.setCurrentIndex(2)
+    assert window._motion.back_pattern is pattern
+    window.set_language(Language.EN)
+    assert window._back_status_key == "back_registered"
+    window._motion.update(window._latest_frame, 0)
+    assert window._motion._back_regions == [POLYGON]
+
+
+def test_invalid_back_capture_keeps_previous_pattern_and_can_be_cancelled(calibrated_window):
+    window = calibrated_window
+    register_test_back(window)
+    pattern = window._back_pattern
+    window._back_button.click()
+    window._recognize_region(((1.0, 1.0), (8.0, 1.0), (8.0, 8.0), (1.0, 8.0)))
+    assert window._back_status_key == "back_invalid"
+    assert window._back_pattern is pattern
+    window._back_button.click()
+    assert window._back_status_key == "back_registered"
+    assert window._auto_mode.isEnabled()
+
+
+def test_back_pattern_can_be_cleared_and_is_reset_on_camera_stop(calibrated_window):
+    window = calibrated_window
+    register_test_back(window)
+    window._clear_back_button.click()
+    assert window._back_pattern is None
+    assert window._motion.back_pattern is None
+    assert window._calibration is not None
+    register_test_back(window)
+    window._stop_camera()
+    assert window._back_pattern is None
+    assert not window._back_button.isEnabled()
+    assert not window._clear_back_button.isEnabled()

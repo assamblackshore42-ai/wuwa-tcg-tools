@@ -12,6 +12,12 @@ class Language(StrEnum):
 
 TRANSLATIONS: dict[Language, dict[str, str]] = {
     Language.JA: {
+        "back_register": "裏面を登録…",
+        "back_clear": "裏面を解除",
+        "back_unset": "裏面パターン未登録（任意）",
+        "back_select": "裏向きのカード全体を、余白を少なくしてドラッグしてください。再押下で中止。",
+        "back_invalid": "校正サイズに近い裏面全体と、模様が見える範囲を選び直してください。",
+        "back_registered": "裏面登録済み。プレビューを確認し、表返しの検出を試せます。",
         "auto_calibrate": "このカードのサイズを設定",
         "auto_baseline": "背景を取り直す",
         "auto_manual": "手動認識",
@@ -97,6 +103,16 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "p2_advantage_short": "P2 優勢",
     },
     Language.EN: {
+        "back_register": "Register card back…",
+        "back_clear": "Clear card back",
+        "back_unset": "No card back registered (optional)",
+        "back_select": (
+            "Drag around one complete card back with little margin. Press again to cancel."
+        ),
+        "back_invalid": "Select a complete, patterned card back close to the calibrated size.",
+        "back_registered": (
+            "Card back registered. Check the preview, then test turning a card face up."
+        ),
         "auto_calibrate": "Use this card's size",
         "auto_baseline": "Reset background",
         "auto_manual": "Manual recognition",
@@ -176,6 +192,12 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "p2_advantage_short": "P2 Ahead",
     },
     Language.ZH_CN: {
+        "back_register": "登记卡背…",
+        "back_clear": "清除卡背",
+        "back_unset": "未登记卡背图案（可选）",
+        "back_select": "请拖动框选一张完整卡背，尽量减少留白。再次点击可取消。",
+        "back_invalid": "请重新框选接近校准尺寸、图案清晰的完整卡背。",
+        "back_registered": "卡背已登记。请确认预览，然后测试将卡牌翻至正面。",
         "auto_calibrate": "设置此卡牌尺寸",
         "auto_baseline": "重新获取背景",
         "auto_manual": "手动识别",

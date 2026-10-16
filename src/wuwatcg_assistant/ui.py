@@ -58,6 +58,7 @@ from PySide6.QtWidgets import (
 
 from .automatic import CardCalibration, MotionDetector
 from .camera import CameraController
+from .card_back import CardBackPattern
 from .catalog import CardCatalog
 from .i18n import Language, tr
 from .match_theme import (
@@ -882,6 +883,9 @@ class MainWindow(QMainWindow):
         self._thread_pool = QThreadPool(self)
         self._thread_pool.setMaxThreadCount(1)
         self._calibration: CardCalibration | None = None
+        self._back_pattern: CardBackPattern | None = None
+        self._back_sample_region: Polygon | None = None
+        self._back_status_key = "back_unset"
         self._calibration_candidate: RecognitionCandidate | None = None
         self._manual_frame_size: tuple[int, int] | None = None
         self._motion: MotionDetector | None = None
@@ -945,6 +949,16 @@ class MainWindow(QMainWindow):
         self._baseline_button.clicked.connect(self._reset_auto_baseline)
         self._auto_status = QLabel()
         self._auto_status.setWordWrap(True)
+        self._back_button = QPushButton()
+        self._back_button.setCheckable(True)
+        self._back_button.setEnabled(False)
+        self._back_button.toggled.connect(self._toggle_back_capture)
+        self._clear_back_button = QPushButton()
+        self._clear_back_button.setEnabled(False)
+        self._clear_back_button.clicked.connect(self._clear_back_pattern)
+        self._back_preview = QLabel()
+        self._back_status = QLabel()
+        self._back_status.setWordWrap(True)
 
         self._card_image = ScalableImageLabel()
         self._card_image.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1037,6 +1051,12 @@ class MainWindow(QMainWindow):
         automatic_controls.addWidget(self._baseline_button)
         automatic_controls.addStretch()
         left_layout.addLayout(automatic_controls)
+        back_controls = QHBoxLayout()
+        back_controls.addWidget(self._back_button)
+        back_controls.addWidget(self._clear_back_button)
+        back_controls.addWidget(self._back_preview)
+        back_controls.addWidget(self._back_status, 1)
+        left_layout.addLayout(back_controls)
         left_layout.addWidget(self._auto_status)
         left_layout.addWidget(self._video, 1)
         left_layout.addWidget(self._status)
@@ -1093,6 +1113,9 @@ class MainWindow(QMainWindow):
         self._input_label.setText(tr(language, "input"))
         self._candidate_label.setText(tr(language, "recognition_candidates"))
         self._calibrate_button.setText(tr(language, "auto_calibrate"))
+        self._back_button.setText(tr(language, "back_register"))
+        self._clear_back_button.setText(tr(language, "back_clear"))
+        self._set_back_status(self._back_status_key)
         self._baseline_button.setText(tr(language, "auto_baseline"))
         mode = max(0, self._auto_mode.currentIndex())
         self._auto_mode.blockSignals(True)
@@ -1309,6 +1332,8 @@ class MainWindow(QMainWindow):
         self._calibration_candidate = None
         self._motion = None
         self._calibrate_button.setEnabled(False)
+        self._clear_back_pattern(reset=False)
+        self._back_button.setEnabled(False)
         self._auto_mode.setCurrentIndex(0)
         self._auto_mode.setEnabled(False)
         self._baseline_button.setEnabled(False)
@@ -1325,6 +1350,8 @@ class MainWindow(QMainWindow):
         except ValueError:
             self._set_auto_status("auto_bad_calibration")
             return
+        self._clear_back_pattern(reset=False)
+        self._back_button.setEnabled(True)
         self._auto_mode.setEnabled(True)
         self._baseline_button.setEnabled(True)
         self._auto_mode.setCurrentIndex(1)
@@ -1335,7 +1362,14 @@ class MainWindow(QMainWindow):
 
     def _reset_auto_baseline(self) -> None:
         self._cancel_auto_requests()
-        self._motion = MotionDetector(self._calibration) if self._calibration else None
+        known_backs = (self._back_sample_region,) if self._back_sample_region is not None else ()
+        self._motion = (
+            MotionDetector(
+                self._calibration, back_pattern=self._back_pattern, known_backs=known_backs
+            )
+            if self._calibration
+            else None
+        )
         self._motion_tick = 0.0
         self._video.set_motion_regions(())
         if self._calibration is not None:
@@ -1437,15 +1471,88 @@ class MainWindow(QMainWindow):
             self._set_auto_status("auto_uncertain")
 
     def _recognize_at(self, x: float, y: float) -> None:
+        if self._back_button.isChecked():
+            self._set_back_status("back_select")
+            return
         click = (x, y)
         self._submit_recognition(click, None)
 
     def _recognize_region(self, region: Polygon) -> None:
+        if self._back_button.isChecked():
+            self._capture_back_pattern(region)
+            return
         center = (
             sum(point[0] for point in region) / 4,
             sum(point[1] for point in region) / 4,
         )
         self._submit_recognition(center, region)
+
+    def _set_back_status(self, key: str) -> None:
+        self._back_status_key = key
+        self._back_status.setText(tr(self._language, key))
+
+    def _toggle_back_capture(self, checked: bool) -> None:
+        self._auto_mode.setEnabled(not checked and self._calibration is not None)
+        if checked:
+            self._auto_mode.setCurrentIndex(0)
+            self._cancel_auto_requests()
+            self._calibration_candidate = None
+            self._calibrate_button.setEnabled(False)
+            self._set_back_status("back_select")
+        else:
+            self._set_back_status("back_registered" if self._back_pattern else "back_unset")
+
+    def _clear_back_pattern(self, _checked: bool = False, *, reset: bool = True) -> None:
+        self._back_pattern = None
+        self._back_sample_region = None
+        self._back_button.setChecked(False)
+        self._clear_back_button.setEnabled(False)
+        self._back_preview.clear()
+        self._set_back_status("back_unset")
+        if reset:
+            self._reset_auto_baseline()
+
+    def _capture_back_pattern(self, region: Polygon) -> None:
+        if self._latest_frame is None or self._calibration is None:
+            self._set_back_status("back_invalid")
+            return
+        height, width = self._latest_frame.shape[:2]
+        left = max(0, math.floor(min(p[0] for p in region)))
+        top = max(0, math.floor(min(p[1] for p in region)))
+        right = min(width, math.ceil(max(p[0] for p in region)))
+        bottom = min(height, math.ceil(max(p[1] for p in region)))
+        if right <= left or bottom <= top:
+            self._set_back_status("back_invalid")
+            return
+        sample = self._latest_frame[top:bottom, left:right].copy()
+        try:
+            pattern = CardBackPattern(sample, self._calibration.card_size)
+        except ValueError:
+            self._set_back_status("back_invalid")
+            return
+        self._back_pattern = pattern
+        self._back_sample_region = (
+            (float(left), float(top)),
+            (float(right), float(top)),
+            (float(right), float(bottom)),
+            (float(left), float(bottom)),
+        )
+        rgb = cv2.cvtColor(sample, cv2.COLOR_BGR2RGB)
+        h, w = rgb.shape[:2]
+        image = QImage(rgb.data, w, h, w * 3, QImage.Format.Format_RGB888)
+        self._back_preview.setPixmap(
+            QPixmap.fromImage(image.copy()).scaled(
+                36,
+                54,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+        self._back_button.setChecked(False)
+        self._clear_back_button.setEnabled(True)
+        self._auto_mode.setCurrentIndex(1)
+        self._reset_auto_baseline()
+        self._set_back_status("back_registered")
 
     def _submit_recognition(self, click: Point, region: Polygon | None) -> None:
         if self._auto_mode.currentIndex() != 0:
