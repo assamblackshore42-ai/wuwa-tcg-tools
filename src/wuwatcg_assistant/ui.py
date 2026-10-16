@@ -34,7 +34,6 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
     QResizeEvent,
-    QTransform,
 )
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
@@ -67,7 +66,6 @@ from .i18n import Language, tr
 from .match_theme import (
     MATCH_CONTROLS_STYLE,
     NEUTRAL,
-    OPPONENT,
     PLAYER,
     REGISTRATION_GUIDE_STYLE,
     TURN,
@@ -828,13 +826,6 @@ class BattleStatusCard(QWidget):
         self._title.setWordWrap(True)
         card_layout.addWidget(self._title, 0, Qt.AlignmentFlag.AlignCenter)
 
-        self._status_icon = QLabel()
-        self._status_icon.setFixedSize(24, 24)
-        card_layout.addWidget(self._status_icon, 0, Qt.AlignmentFlag.AlignCenter)
-
-        self._status_label = QLabel()
-        self._status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        card_layout.addWidget(self._status_label, 0, Qt.AlignmentFlag.AlignCenter)
         options = QFrame()
         options.setObjectName("battleStatusOptions")
         options_layout = QHBoxLayout(options)
@@ -869,7 +860,6 @@ class BattleStatusCard(QWidget):
 
     def set_base_font_size(self, base_size: float) -> None:
         _apply_ui_font(self._title, base_size, UiFontRole.SECTION_TITLE)
-        _apply_ui_font(self._status_label, base_size, UiFontRole.EMPHASIS)
         for button in self._status_buttons.values():
             _apply_ui_font(button, base_size, UiFontRole.LABEL)
             button.setMinimumWidth(button.fontMetrics().horizontalAdvance(button.text()) + 24)
@@ -888,21 +878,6 @@ class BattleStatusCard(QWidget):
     def set_status(self, status: BattleStatus) -> None:
         self._status = status
         self._status_buttons[status].setChecked(True)
-        color = {
-            BattleStatus.PLAYER_ONE_ADVANTAGE: PLAYER,
-            BattleStatus.EVEN: NEUTRAL,
-            BattleStatus.PLAYER_TWO_ADVANTAGE: OPPONENT,
-        }[status]
-        icon = _lucide_icon(
-            "minus" if status == BattleStatus.EVEN else "trending-up", QColor(color)
-        )
-        pixmap = icon.pixmap(24, 24)
-        if status == BattleStatus.PLAYER_TWO_ADVANTAGE:
-            pixmap = pixmap.transformed(QTransform().scale(-1, 1))
-        self._status_icon.setPixmap(pixmap)
-        label_key = next(key for value, key, _ in self.OPTIONS if value == status)
-        self._status_label.setText(tr(self._language, label_key))
-        self._status_label.setStyleSheet(f"color: {color};")
 
 
 class _IndexWorker(QThread):

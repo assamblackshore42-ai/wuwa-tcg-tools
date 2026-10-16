@@ -165,7 +165,7 @@ def test_language_menu_translates_interface_and_uses_official_rule_terms(qtbot: 
         "Switch",
         "Charge",
     ]
-    assert window._battle_status._status_label.text() == "Even"
+    assert window._battle_status._status_group.checkedButton().text() == "Even"
 
     window._language_actions[Language.ZH_CN].trigger()
     assert window._life_counter._title.text() == "己方生命值"
@@ -174,7 +174,7 @@ def test_language_menu_translates_interface_and_uses_official_rule_terms(qtbot: 
         "切换",
         "充能",
     ]
-    assert window._battle_status._status_label.text() == "均势"
+    assert window._battle_status._status_group.checkedButton().text() == "均势"
 
     assert tr(Language.JA, "switch") == "切り替え"
     assert tr(Language.JA, "charge") == "チャージ"
@@ -231,7 +231,7 @@ def test_typography_roles_scale_from_one_base_size(qtbot: object) -> None:
     assert all(
         label.font().pointSizeF() == pytest.approx(9.5, abs=0.01) for label in panel._action_labels
     )
-    assert battle_status._status_label.font().pointSizeF() == pytest.approx(11.0, abs=0.01)
+    assert battle_status._title.font().pointSizeF() == pytest.approx(12.0, abs=0.01)
     assert UI_FONT_SCALE[UiFontRole.SECTION_TITLE][0] == 1.2
 
 
@@ -257,7 +257,8 @@ def test_battle_status_contents_are_centered_in_card(qtbot: object) -> None:
 
     assert layout.itemAt(0).spacerItem() is not None
     assert layout.itemAt(layout.count() - 1).spacerItem() is not None
-    for index in (1, 2, 3, 4):
+    assert layout.count() == 5
+    for index in (1, 2):
         assert layout.itemAt(index).alignment() & Qt.AlignmentFlag.AlignCenter
 
 
@@ -280,7 +281,7 @@ def test_turn_actions_toggle_and_reset_without_button_text(qtbot: object) -> Non
 def test_battle_status_starts_even_and_selects_exactly_one_state(qtbot: object) -> None:
     battle_status = BattleStatusCard()
     assert battle_status.status == BattleStatus.EVEN
-    assert battle_status._status_label.text() == "互角"
+    assert battle_status._status_group.checkedButton().text() == "互角"
     assert [button.text() for button in battle_status._status_buttons.values()] == [
         "優勢", "互角", "劣勢"
     ]
@@ -305,7 +306,7 @@ def test_battle_status_survives_turn_reset_and_language_changes(qtbot: object) -
     panel = TurnStatePanel()
     battle_status = BattleStatusCard()
     battle_status._status_buttons[BattleStatus.PLAYER_TWO_ADVANTAGE].click()
-    assert battle_status._status_label.text() == "劣勢"
+    assert battle_status._status_group.checkedButton().text() == "劣勢"
 
     panel._action_buttons["switch"].click()
     panel._reset_button.click()
@@ -314,14 +315,14 @@ def test_battle_status_survives_turn_reset_and_language_changes(qtbot: object) -
 
     battle_status.set_language(Language.EN)
     assert battle_status.status == BattleStatus.PLAYER_TWO_ADVANTAGE
-    assert battle_status._status_label.text() == "Behind"
+    assert battle_status._status_group.checkedButton().text() == "Behind"
     assert battle_status._status_buttons[BattleStatus.PLAYER_TWO_ADVANTAGE].isChecked()
     assert battle_status._status_buttons[BattleStatus.EVEN].text() == "Even"
 
     battle_status.set_language(Language.ZH_CN)
-    assert battle_status._status_label.text() == "劣势"
+    assert battle_status._status_group.checkedButton().text() == "劣势"
     battle_status._status_buttons[BattleStatus.EVEN].click()
-    assert battle_status._status_label.text() == "均势"
+    assert battle_status._status_group.checkedButton().text() == "均势"
 
 
 def test_turn_action_status_follows_toggle_language_change_and_reset(qtbot: object) -> None:
