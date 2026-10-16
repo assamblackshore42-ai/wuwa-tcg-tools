@@ -165,7 +165,7 @@ def test_language_menu_translates_interface_and_uses_official_rule_terms(qtbot: 
         "Switch",
         "Charge",
     ]
-    assert window._battle_status._status_label.text() == "Battle is even"
+    assert window._battle_status._status_label.text() == "Even"
 
     window._language_actions[Language.ZH_CN].trigger()
     assert window._life_counter._title.text() == "己方生命值"
@@ -174,7 +174,7 @@ def test_language_menu_translates_interface_and_uses_official_rule_terms(qtbot: 
         "切换",
         "充能",
     ]
-    assert window._battle_status._status_label.text() == "战况均势"
+    assert window._battle_status._status_label.text() == "均势"
 
     assert tr(Language.JA, "switch") == "切り替え"
     assert tr(Language.JA, "charge") == "チャージ"
@@ -280,7 +280,10 @@ def test_turn_actions_toggle_and_reset_without_button_text(qtbot: object) -> Non
 def test_battle_status_starts_even_and_selects_exactly_one_state(qtbot: object) -> None:
     battle_status = BattleStatusCard()
     assert battle_status.status == BattleStatus.EVEN
-    assert battle_status._status_label.text() == "戦況は互角"
+    assert battle_status._status_label.text() == "互角"
+    assert [button.text() for button in battle_status._status_buttons.values()] == [
+        "優勢", "互角", "劣勢"
+    ]
 
     for status in (
         BattleStatus.PLAYER_ONE_ADVANTAGE,
@@ -302,7 +305,7 @@ def test_battle_status_survives_turn_reset_and_language_changes(qtbot: object) -
     panel = TurnStatePanel()
     battle_status = BattleStatusCard()
     battle_status._status_buttons[BattleStatus.PLAYER_TWO_ADVANTAGE].click()
-    assert battle_status._status_label.text() == "PLAYER 2が優勢"
+    assert battle_status._status_label.text() == "劣勢"
 
     panel._action_buttons["switch"].click()
     panel._reset_button.click()
@@ -311,14 +314,14 @@ def test_battle_status_survives_turn_reset_and_language_changes(qtbot: object) -
 
     battle_status.set_language(Language.EN)
     assert battle_status.status == BattleStatus.PLAYER_TWO_ADVANTAGE
-    assert battle_status._status_label.text() == "PLAYER 2 is ahead"
+    assert battle_status._status_label.text() == "Behind"
     assert battle_status._status_buttons[BattleStatus.PLAYER_TWO_ADVANTAGE].isChecked()
     assert battle_status._status_buttons[BattleStatus.EVEN].text() == "Even"
 
     battle_status.set_language(Language.ZH_CN)
-    assert battle_status._status_label.text() == "PLAYER 2占优"
+    assert battle_status._status_label.text() == "劣势"
     battle_status._status_buttons[BattleStatus.EVEN].click()
-    assert battle_status._status_label.text() == "战况均势"
+    assert battle_status._status_label.text() == "均势"
 
 
 def test_turn_action_status_follows_toggle_language_change_and_reset(qtbot: object) -> None:
