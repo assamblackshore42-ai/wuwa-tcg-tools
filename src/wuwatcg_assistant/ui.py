@@ -900,6 +900,7 @@ class _RecognitionTask(QRunnable):
         region: Polygon | None,
         card_size: tuple[float, float] | None = None,
         change_mask: Image | None = None,
+        search_regions: tuple[Polygon, ...] | None = None,
     ) -> None:
         super().__init__()
         self.signals = _RecognitionSignals()
@@ -910,15 +911,29 @@ class _RecognitionTask(QRunnable):
         self._region = region
         self._card_size = card_size
         self._change_mask = change_mask
+        self._search_regions = search_regions
 
     def run(self) -> None:
+        started = time.perf_counter()
         try:
-            result = self._engine.recognize(
-                self._frame,
-                self._click,
-                region=self._region,
-                card_size=self._card_size,
-                change_mask=self._change_mask,
+            result = RecognitionResult((), 0, False)
+            for region in self._search_regions or (self._region,):
+                attempt = self._engine.recognize(
+                    self._frame,
+                    self._click,
+                    region=region,
+                    card_size=self._card_size,
+                    change_mask=self._change_mask,
+                )
+                if attempt.is_confident:
+                    result = attempt
+                    break
+                if attempt.primary is not None and (
+                    result.primary is None or attempt.primary.score > result.primary.score
+                ):
+                    result = attempt
+            result = RecognitionResult(
+                result.candidates, (time.perf_counter() - started) * 1000, result.is_confident
             )
         except Exception as error:  # noqa: BLE001
             self.signals.failed.emit(self._request_id, str(error))
@@ -1497,6 +1512,7 @@ class MainWindow(QMainWindow):
             return
         self._request_id += 1
         region = self._auto_regions[0]
+        proposal = self._auto_proposals.get(region)
         self._auto_job = (
             self._request_id,
             self._motion,
@@ -1512,6 +1528,7 @@ class MainWindow(QMainWindow):
             self._auto_regions[0],
             self._calibration.card_size,
             self._auto_change_mask,
+            proposal.recognition_regions if proposal is not None else None,
         )
         task.signals.completed.connect(self._on_recognition_completed)
         task.signals.failed.connect(self._on_recognition_failed)

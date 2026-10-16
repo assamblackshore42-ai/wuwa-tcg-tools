@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from .card_back import CardBackPattern
+from .card_back import CardBackPattern, fixed_card_polygon
 from .recognition import Image, Polygon, is_plausible_card_polygon, polygon_dimensions
 
 
@@ -176,15 +176,24 @@ class MotionDetector:
             )  # type: ignore[assignment]
             if any(_same_change(change_region, existing.change_region) for existing in proposals):
                 continue
-            if self.back_pattern is not None and self.back_pattern.matches(frame, box):
+            search_regions = _card_search_regions(change_region, self.calibration.card_size)
+            # Alternative positions for partial artwork must also be covered
+            # by stillness checks and worker-result invalidation.
+            box = _search_neighborhood(box, search_regions, self.calibration.frame_size)
+            if not self.is_region_still(box):
+                protected[self._slices(box)] = True
+                continue
+            if self.back_pattern is not None and self.back_pattern.matches(
+                frame, search_regions[0]
+            ):
                 # Still refresh this area's background below: a later flip
                 # must be compared to the back, not to the old empty table.
-                if not any(_overlaps(box, known) for known in self._back_regions):
-                    self._back_regions.append(box)
+                if not any(_same_change(change_region, known) for known in self._back_regions):
+                    self._back_regions.append(change_region)
                 continue
             # Expanded neighborhoods may overlap even for different cards.
             # Preserve their source changes instead of merging the neighborhoods.
-            proposals.append(MotionProposal(change_region, box, (box,)))
+            proposals.append(MotionProposal(change_region, box, search_regions))
         refresh = settled & ~protected
         self._baseline[refresh] = smoothed[refresh]
         state = "moving" if has_motion else "settling" if not bool(settled.all()) else "watching"
@@ -197,12 +206,46 @@ class MotionDetector:
         )
 
 
-def _overlaps(first: Polygon, second: Polygon) -> bool:
+def _card_search_regions(
+    change_region: Polygon, card_size: tuple[float, float]
+) -> tuple[Polygon, ...]:
+    points = np.asarray(change_region, dtype=np.float32)
+    center, (width, height), angle = cv2.minAreaRect(points)
+    if width > height:
+        width, height = height, width
+        angle += 90
+    angle = (angle + 90) % 180 - 90
+    short, long = card_size
+    # Ten percent on EACH side, in the card's own orientation.
+    size = (max(short, width) * 1.2, max(long, height) * 1.2)
+    offset_x = max(0.0, (short - width) / 2) if width < short * 0.85 else 0.0
+    offset_y = max(0.0, (long - height) / 2) if height < long * 0.85 else 0.0
+    offsets_x = (0.0, -offset_x, offset_x) if offset_x else (0.0,)
+    offsets_y = (0.0, -offset_y, offset_y) if offset_y else (0.0,)
+    radians = np.deg2rad(angle)
+    cosine, sine = float(np.cos(radians)), float(np.sin(radians))
+    return tuple(
+        fixed_card_polygon(
+            (center[0] + dx * cosine - dy * sine, center[1] + dx * sine + dy * cosine),
+            size,
+            angle,
+        )
+        for dy in offsets_y
+        for dx in offsets_x
+    )
+
+
+def _search_neighborhood(
+    original: Polygon, regions: tuple[Polygon, ...], frame_size: tuple[int, int]
+) -> Polygon:
+    points = np.asarray((original, *regions)).reshape(-1, 2)
+    left, top = np.maximum(0, points.min(axis=0))
+    right, bottom = np.minimum(frame_size, points.max(axis=0))
     return (
-        first[0][0] < second[2][0]
-        and second[0][0] < first[2][0]
-        and first[0][1] < second[2][1]
-        and second[0][1] < first[2][1]
+        (float(left), float(top)),
+        (float(right), float(top)),
+        (float(right), float(bottom)),
+        (float(left), float(bottom)),
     )
 
 

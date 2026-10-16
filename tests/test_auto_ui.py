@@ -1,7 +1,7 @@
 import time
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
@@ -9,7 +9,7 @@ import pytest
 from wuwatcg_assistant.catalog import Card, CardCatalog
 from wuwatcg_assistant.i18n import Language
 from wuwatcg_assistant.recognition import RecognitionCandidate, RecognitionResult
-from wuwatcg_assistant.ui import MainWindow
+from wuwatcg_assistant.ui import MainWindow, _RecognitionTask
 
 POLYGON = ((80.0, 60.0), (140.0, 60.0), (140.0, 150.0), (80.0, 150.0))
 CANDIDATE = RecognitionCandidate(
@@ -44,6 +44,40 @@ def prepare_automatic(window):
     window._motion.update(window._latest_frame, 0.3)
     window._auto_regions = [POLYGON]
     window._auto_region_revisions[POLYGON] = window._motion.region_revision(POLYGON)
+
+
+def test_worker_tries_partial_positions_and_stops_at_first_confident_result(qtbot):
+    second = tuple((x + 10, y + 10) for x, y in POLYGON)
+    engine = Mock()
+    engine.recognize.side_effect = [RecognitionResult((), 3, False), CONFIDENT]
+    task = _RecognitionTask(
+        1,
+        engine,
+        np.zeros((240, 320, 3), np.uint8),
+        None,
+        POLYGON,
+        search_regions=(POLYGON, second, POLYGON),
+    )
+    completed = Mock()
+    task.signals.completed.connect(completed)
+    task.run()
+    assert engine.recognize.call_count == 2
+    assert engine.recognize.call_args_list[1].kwargs["region"] == second
+    assert completed.call_args.args[1].is_confident
+
+
+def test_auto_worker_uses_search_crop_but_keeps_broad_stillness_context(calibrated_window):
+    from wuwatcg_assistant.automatic import MotionProposal
+
+    window = calibrated_window
+    prepare_automatic(window)
+    crop = ((85.0, 65.0), (135.0, 65.0), (135.0, 145.0), (85.0, 145.0))
+    window._auto_proposals[POLYGON] = MotionProposal(POLYGON, POLYGON, (crop,))
+    with patch.object(window._thread_pool, "start") as start:
+        window._schedule_auto_recognition(time.monotonic())
+    task = start.call_args.args[0]
+    assert task._search_regions == (crop,)
+    assert window._auto_job[2] == POLYGON
 
 
 def test_calibration_starts_in_difference_only_mode(calibrated_window):

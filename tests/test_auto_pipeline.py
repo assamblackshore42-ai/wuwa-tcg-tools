@@ -3,11 +3,62 @@ from unittest.mock import patch
 
 import cv2
 import numpy as np
+import pytest
 
 from wuwatcg_assistant.automatic import CardCalibration, MotionDetector
+from wuwatcg_assistant.card_back import fixed_card_polygon
 from wuwatcg_assistant.catalog import CardCatalog
 from wuwatcg_assistant.recognition import RecognitionEngine, decode_image
 from wuwatcg_assistant.ui import MainWindow
+
+
+@pytest.mark.parametrize("angle", [0, 27, 90])
+def test_narrow_rotated_crop_identifies_new_card_next_to_existing_card(angle) -> None:
+    assets = Path(__file__).resolve().parents[1] / "assets" / "cards"
+    catalog = CardCatalog.load(assets)
+    first, second = (catalog.by_code(code) for code in ("BP01-050", "BP01-049"))
+    engine = RecognitionEngine(CardCatalog((first, second)))
+    engine.build_index()
+    first_image = decode_image(first.variants[0].image_path)
+    height = round(first_image.shape[0] * 150 / first_image.shape[1])
+    before = np.full((480, 800, 3), 35, dtype=np.uint8)
+    before[140 : 140 + height, 125:275] = cv2.resize(first_image, (150, height))
+    manual = engine.recognize(before, (200.0, 200.0))
+    assert manual.is_confident
+    calibration = CardCalibration.from_polygon(manual.primary.polygon, (800, 480))
+    detector = MotionDetector(calibration)
+    detector.update(before, 0)
+    detector.update(before, 0.3)
+    image = decode_image(second.variants[0].image_path)
+    h, w = image.shape[:2]
+    polygon = fixed_card_polygon((390.0, 240.0), (150, height), angle)
+    matrix = cv2.getPerspectiveTransform(
+        np.array(((0, 0), (w - 1, 0), (w - 1, h - 1), (0, h - 1)), np.float32),
+        np.array(polygon, np.float32),
+    )
+    warped = cv2.warpPerspective(image, matrix, (800, 480))
+    footprint = np.zeros(before.shape[:2], np.uint8)
+    cv2.fillConvexPoly(footprint, np.array(polygon, np.int32), 255)
+    after = before.copy()
+    after[footprint > 0] = warped[footprint > 0]
+    detector.update(after, 1)
+    event = detector.update(after, 1.3)
+    assert len(event.proposals) == 1
+    proposal = event.proposals[0]
+    search = proposal.recognition_regions[0]
+    assert (
+        cv2.contourArea(np.array(search, np.float32))
+        < cv2.contourArea(np.array(proposal.still_region, np.float32)) * 0.85
+    )
+    result = engine.recognize(
+        after,
+        None,
+        region=search,
+        card_size=calibration.card_size,
+        change_mask=event.change_mask,
+    )
+    assert result.is_confident
+    assert result.primary.card.code == second.code
 
 
 def test_changed_region_recognizes_new_card_and_ignores_unchanged_neighbor(qtbot) -> None:

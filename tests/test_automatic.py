@@ -2,7 +2,9 @@ import cv2
 import numpy as np
 import pytest
 
-from wuwatcg_assistant.automatic import CardCalibration, MotionDetector
+from wuwatcg_assistant.automatic import CardCalibration, MotionDetector, _card_search_regions
+from wuwatcg_assistant.card_back import fixed_card_polygon
+from wuwatcg_assistant.recognition import polygon_dimensions
 
 CARD = ((80.0, 60.0), (140.0, 60.0), (140.0, 150.0), (80.0, 150.0))
 
@@ -190,4 +192,36 @@ def test_original_changes_stay_separate_when_only_their_neighborhoods_overlap() 
     assert max(p[0] for p in first.still_region) > min(p[0] for p in second.still_region)
     assert cv2.contourArea(np.array(first.change_region, np.float32)) < cv2.contourArea(
         np.array(first.still_region, np.float32)
+    )
+
+
+@pytest.mark.parametrize("angle", [0, 27, 90, -45])
+def test_search_region_uses_card_orientation_and_small_per_side_margins(angle) -> None:
+    change = fixed_card_polygon((150, 120), (60, 90), angle)
+    regions = _card_search_regions(change, (60, 90))
+    assert len(regions) == 1
+    assert polygon_dimensions(regions[0]) == pytest.approx((72, 108), abs=0.01)
+    for point in change:
+        assert cv2.pointPolygonTest(np.array(regions[0], np.float32), point, False) >= 0
+    assert np.mean(regions[0], axis=0) == pytest.approx((150, 120))
+
+
+def test_partial_difference_tries_positions_that_cover_the_complete_card() -> None:
+    angle = 27
+    radians = np.deg2rad(angle)
+    dx, dy = -12.5, -17.5
+    partial_center = (
+        150 + dx * np.cos(radians) - dy * np.sin(radians),
+        120 + dx * np.sin(radians) + dy * np.cos(radians),
+    )
+    partial = fixed_card_polygon(partial_center, (35, 55), angle)
+    full_card = fixed_card_polygon((150, 120), (60, 90), angle)
+    regions = _card_search_regions(partial, (60, 90))
+    assert len(regions) == 9
+    assert any(
+        all(
+            cv2.pointPolygonTest(np.array(region, np.float32), point, False) >= 0
+            for point in full_card
+        )
+        for region in regions
     )
