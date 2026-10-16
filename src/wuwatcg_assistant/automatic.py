@@ -35,6 +35,7 @@ class MotionObservation:
     state: str
     regions: tuple[Polygon, ...] = ()
     changed_ratio: float = 0.0
+    change_mask: Image | None = None
 
 
 class MotionDetector:
@@ -114,7 +115,9 @@ class MotionDetector:
                     boxes.remove(existing)
             boxes.append(box)
         self._baseline = gray.copy()
-        return MotionObservation("changed" if boxes else "watching", tuple(boxes), ratio)
+        return MotionObservation(
+            "changed" if boxes else "watching", tuple(boxes), ratio, difference
+        )
 
 
 def _overlaps(first: Polygon, second: Polygon) -> bool:

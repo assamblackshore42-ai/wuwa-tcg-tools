@@ -825,6 +825,7 @@ class _RecognitionTask(QRunnable):
         click: Point | None,
         region: Polygon | None,
         card_size: tuple[float, float] | None = None,
+        change_mask: Image | None = None,
     ) -> None:
         super().__init__()
         self.signals = _RecognitionSignals()
@@ -834,11 +835,16 @@ class _RecognitionTask(QRunnable):
         self._click = click
         self._region = region
         self._card_size = card_size
+        self._change_mask = change_mask
 
     def run(self) -> None:
         try:
             result = self._engine.recognize(
-                self._frame, self._click, region=self._region, card_size=self._card_size
+                self._frame,
+                self._click,
+                region=self._region,
+                card_size=self._card_size,
+                change_mask=self._change_mask,
             )
         except Exception as error:  # noqa: BLE001
             self.signals.failed.emit(self._request_id, str(error))
@@ -878,6 +884,7 @@ class MainWindow(QMainWindow):
         self._motion_tick = 0.0
         self._auto_job: tuple[int, MotionDetector, int] | None = None
         self._auto_regions: list[Polygon] = []
+        self._auto_change_mask: Image | None = None
         self._auto_attempts = 0
         self._auto_previous: RecognitionCandidate | None = None
         self._auto_found: list[RecognitionCandidate] = []
@@ -1221,6 +1228,7 @@ class MainWindow(QMainWindow):
             )
             if self._auto_mode.currentIndex() == 2:
                 self._auto_regions = list(observation.regions[:8])
+                self._auto_change_mask = observation.change_mask
                 self._auto_attempts = 0
                 self._auto_previous = None
                 self._auto_found.clear()
@@ -1240,6 +1248,7 @@ class MainWindow(QMainWindow):
         self._request_id += 1
         self._thread_pool.clear()
         self._auto_regions.clear()
+        self._auto_change_mask = None
         self._auto_found.clear()
         self._auto_previous = None
         self._auto_job = None
@@ -1309,6 +1318,7 @@ class MainWindow(QMainWindow):
             None,
             self._auto_regions[0],
             self._calibration.card_size,
+            self._auto_change_mask,
         )
         task.signals.completed.connect(self._on_recognition_completed)
         task.signals.failed.connect(self._on_recognition_failed)

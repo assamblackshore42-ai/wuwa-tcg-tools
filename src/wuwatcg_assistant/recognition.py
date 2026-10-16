@@ -125,18 +125,32 @@ class RecognitionEngine:
         limit: int = 3,
         region: Polygon | None = None,
         card_size: tuple[float, float] | None = None,
+        change_mask: Image | None = None,
     ) -> RecognitionResult:
         started = time.perf_counter()
         if not self._index:
             raise RuntimeError("Recognition index has not been built")
 
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        feature_image = gray
+        offset_x, offset_y = 0, 0
+        if click is None and region is not None:
+            points = np.asarray(region)
+            offset_x = max(0, int(np.floor(points[:, 0].min())))
+            offset_y = max(0, int(np.floor(points[:, 1].min())))
+            right = min(gray.shape[1], int(np.ceil(points[:, 0].max())))
+            bottom = min(gray.shape[0], int(np.ceil(points[:, 1].max())))
+            if right <= offset_x or bottom <= offset_y:
+                return RecognitionResult((), _elapsed_ms(started), False)
+            feature_image = gray[offset_y:bottom, offset_x:right]
         frame_sift = cv2.SIFT_create(  # type: ignore[attr-defined]
             nfeatures=self.config.frame_features
         )
-        frame_keypoints, frame_descriptors = frame_sift.detectAndCompute(gray, None)
+        frame_keypoints, frame_descriptors = frame_sift.detectAndCompute(feature_image, None)
         if frame_descriptors is None or len(frame_keypoints) < self.config.minimum_good_matches:
             return RecognitionResult((), _elapsed_ms(started), False)
+        for keypoint in frame_keypoints:
+            keypoint.pt = (keypoint.pt[0] + offset_x, keypoint.pt[1] + offset_y)
         if region is not None:
             region_contour = np.asarray(region, dtype=np.float32)
             selected = [
@@ -159,6 +173,10 @@ class RecognitionEngine:
                 frame_size=(gray.shape[1], gray.shape[0]),
             )
             if candidate is None:
+                continue
+            if change_mask is not None and not _covers_changed_area(
+                candidate.polygon, change_mask, (gray.shape[1], gray.shape[0])
+            ):
                 continue
             if card_size is not None:
                 dimensions = polygon_dimensions(candidate.polygon)
@@ -322,6 +340,18 @@ class RecognitionEngine:
         if len(candidates) == 1:
             return True
         return first.score >= candidates[1].score * self.config.confident_score_margin
+
+
+def _covers_changed_area(polygon: Polygon, change_mask: Image, frame_size: tuple[int, int]) -> bool:
+    """Do not recognize an unchanged neighbor when a card was removed."""
+    height, width = change_mask.shape[:2]
+    points = np.asarray(polygon, dtype=np.float32)
+    points *= np.asarray((width / frame_size[0], height / frame_size[1]))
+    footprint = np.zeros((height, width), dtype=np.uint8)
+    cv2.fillConvexPoly(footprint, points.astype(np.int32), 255)
+    area = np.count_nonzero(footprint)
+    changed = np.count_nonzero((footprint > 0) & (change_mask > 0))
+    return bool(area > 0 and changed / area >= 0.12)
 
 
 def polygon_dimensions(polygon: Polygon) -> tuple[float, float]:
