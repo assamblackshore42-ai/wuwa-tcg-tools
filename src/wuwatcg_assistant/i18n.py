@@ -12,6 +12,32 @@ class Language(StrEnum):
 
 TRANSLATIONS: dict[Language, dict[str, str]] = {
     Language.JA: {
+        "auto_calibrate": "このカードのサイズを設定",
+        "auto_baseline": "背景を取り直す",
+        "auto_manual": "手動認識",
+        "auto_test": "差分テスト（照合なし）",
+        "auto_recognize": "自動認識",
+        "auto_setup": "表向きのカードをドラッグ認識し、四隅を確認してサイズを設定してください。",
+        "auto_ready": (
+            "サイズ {short:.0f} × {long:.0f} px。盤面を静止させてからカードを置いてください。"
+        ),
+        "auto_moving": "動きを検出中… 映像全体の静止を待っています。",
+        "auto_settling": "静止を確認中…",
+        "auto_watching": "監視中。カードを置くと、変化した場所に橙色の点線枠を表示します。",
+        "auto_paused": "自動検出は停止中です。差分テストまたは自動認識を選ぶと再開します。",
+        "auto_changed": "変化を検出: {count}領域・映像の{ratio:.1f}%（橙色の点線枠）",
+        "auto_checking": "変化した領域のカードを確認中…",
+        "auto_confirmed": "複数時点でカードを確認し、情報を更新しました。",
+        "auto_multiple": "{count}枚を検出しました。認識候補から表示するカードを選んでください。",
+        "auto_uncertain": (
+            "カードを確定できませんでした。反射や遮蔽を除き、カードを置き直してください。"
+        ),
+        "auto_recalibrate": (
+            "解像度または盤面の大幅な変化を検出しました。サイズを再設定してください。"
+        ),
+        "auto_bad_calibration": (
+            "カード全体の四隅が映像内に入るようにして、もう一度認識してください。"
+        ),
         "window_title": "鳴潮：対決 カードアシスタント",
         "settings": "設定",
         "recognition_outline_color": "認識枠の色…",
@@ -71,6 +97,26 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "p2_advantage_short": "P2 優勢",
     },
     Language.EN: {
+        "auto_calibrate": "Use this card's size",
+        "auto_baseline": "Reset background",
+        "auto_manual": "Manual recognition",
+        "auto_test": "Difference test (no matching)",
+        "auto_recognize": "Automatic recognition",
+        "auto_setup": "Drag to recognize a face-up card, check its corners, then set its size.",
+        "auto_ready": "Size {short:.0f} × {long:.0f} px. Let the board settle, then place a card.",
+        "auto_moving": "Motion detected. Waiting for the entire view to settle…",
+        "auto_settling": "Checking stillness…",
+        "auto_watching": "Watching. Place a card to see orange dashed change boxes.",
+        "auto_paused": (
+            "Detection paused. Select difference test or automatic recognition to resume."
+        ),
+        "auto_changed": "Change: {count} regions, {ratio:.1f}% of the view (orange dashed boxes)",
+        "auto_checking": "Checking cards in the changed area…",
+        "auto_confirmed": "Card confirmed across separate frames. Information updated.",
+        "auto_multiple": "Found {count} cards. Select one from the candidates.",
+        "auto_uncertain": "Card uncertain. Remove glare or obstruction, then place it again.",
+        "auto_recalibrate": "Resolution or a large scene change detected. Calibrate again.",
+        "auto_bad_calibration": "Recognize again with all four card corners inside the view.",
         "window_title": "Wuthering Waves: Versus Card Assistant",
         "settings": "Settings",
         "recognition_outline_color": "Recognition outline color…",
@@ -128,6 +174,24 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "p2_advantage_short": "P2 Ahead",
     },
     Language.ZH_CN: {
+        "auto_calibrate": "设置此卡牌尺寸",
+        "auto_baseline": "重新获取背景",
+        "auto_manual": "手动识别",
+        "auto_test": "差分测试（不匹配）",
+        "auto_recognize": "自动识别",
+        "auto_setup": "拖动识别一张正面卡牌，确认四角后设置尺寸。",
+        "auto_ready": "尺寸 {short:.0f} × {long:.0f} px。等待画面静止后放置卡牌。",
+        "auto_moving": "检测到移动，等待整个画面静止…",
+        "auto_settling": "正在确认静止…",
+        "auto_watching": "正在监控。放置卡牌后，变化区域将显示橙色虚线框。",
+        "auto_paused": "检测已暂停。请选择差分测试或自动识别以继续。",
+        "auto_changed": "检测到变化：{count}个区域，占画面{ratio:.1f}%（橙色虚线框）",
+        "auto_checking": "正在确认变化区域中的卡牌…",
+        "auto_confirmed": "已通过不同时刻的画面确认卡牌并更新信息。",
+        "auto_multiple": "检测到{count}张卡牌。请从候选项中选择。",
+        "auto_uncertain": "无法确认卡牌。请消除反光或遮挡后重新放置。",
+        "auto_recalibrate": "检测到分辨率或场景大幅变化。请重新设置尺寸。",
+        "auto_bad_calibration": "请确保卡牌四角均在画面内，然后重新识别。",
         "window_title": "鸣潮：对决 卡牌助手",
         "settings": "设置",
         "recognition_outline_color": "识别框颜色…",

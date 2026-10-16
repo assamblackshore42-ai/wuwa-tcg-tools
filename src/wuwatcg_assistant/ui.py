@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import time
 from enum import StrEnum
 from typing import Any, override
 
@@ -55,6 +56,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .automatic import CardCalibration, MotionDetector
 from .camera import CameraController
 from .catalog import CardCatalog
 from .i18n import Language, tr
@@ -92,6 +94,7 @@ class VideoWidget(QWidget):
         self._source_size: tuple[int, int] | None = None
         self._polygon: tuple[Point, Point, Point, Point] | None = None
         self._analysis_region: Polygon | None = None
+        self._motion_regions: tuple[Polygon, ...] = ()
         self._click: Point | None = None
         self._drag_origin: QPointF | None = None
         self._drag_position: QPointF | None = None
@@ -115,6 +118,10 @@ class VideoWidget(QWidget):
         self._click = click
         self._polygon = polygon
         self._analysis_region = analysis_region
+        self.update()
+
+    def set_motion_regions(self, regions: tuple[Polygon, ...]) -> None:
+        self._motion_regions = regions
         self.update()
 
     @property
@@ -203,6 +210,10 @@ class VideoWidget(QWidget):
 
         target = self._target_rect()
         painter.drawPixmap(target, self._pixmap, QRectF(self._pixmap.rect()))
+        for region in self._motion_regions:
+            self._draw_source_polygon(
+                painter, target, region, QPen(QColor("#ff9f43"), 2, Qt.PenStyle.DashLine)
+            )
         if self._analysis_region is not None:
             self._draw_source_polygon(
                 painter,
@@ -811,8 +822,9 @@ class _RecognitionTask(QRunnable):
         request_id: int,
         engine: RecognitionEngine,
         frame: Image,
-        click: Point,
+        click: Point | None,
         region: Polygon | None,
+        card_size: tuple[float, float] | None = None,
     ) -> None:
         super().__init__()
         self.signals = _RecognitionSignals()
@@ -821,10 +833,13 @@ class _RecognitionTask(QRunnable):
         self._frame = frame
         self._click = click
         self._region = region
+        self._card_size = card_size
 
     def run(self) -> None:
         try:
-            result = self._engine.recognize(self._frame, self._click, region=self._region)
+            result = self._engine.recognize(
+                self._frame, self._click, region=self._region, card_size=self._card_size
+            )
         except Exception as error:  # noqa: BLE001
             self.signals.failed.emit(self._request_id, str(error))
             return
@@ -856,6 +871,19 @@ class MainWindow(QMainWindow):
         self._index_ready = False
         self._thread_pool = QThreadPool(self)
         self._thread_pool.setMaxThreadCount(1)
+        self._calibration: CardCalibration | None = None
+        self._calibration_candidate: RecognitionCandidate | None = None
+        self._manual_frame_size: tuple[int, int] | None = None
+        self._motion: MotionDetector | None = None
+        self._motion_tick = 0.0
+        self._auto_job: tuple[int, MotionDetector, int] | None = None
+        self._auto_regions: list[Polygon] = []
+        self._auto_attempts = 0
+        self._auto_previous: RecognitionCandidate | None = None
+        self._auto_found: list[RecognitionCandidate] = []
+        self._auto_next_attempt = 0.0
+        self._auto_status_key = "auto_setup"
+        self._auto_status_values: dict[str, Any] = {}
 
         self._video = VideoWidget()
         self._settings_button = QToolButton()
@@ -893,6 +921,17 @@ class MainWindow(QMainWindow):
         self._camera_button.clicked.connect(self._toggle_camera)
         self._status = QLabel()
         self._status.setWordWrap(True)
+        self._calibrate_button = QPushButton()
+        self._calibrate_button.setEnabled(False)
+        self._calibrate_button.clicked.connect(self._calibrate_card)
+        self._auto_mode = QComboBox()
+        self._auto_mode.setEnabled(False)
+        self._auto_mode.currentIndexChanged.connect(self._change_auto_mode)
+        self._baseline_button = QPushButton()
+        self._baseline_button.setEnabled(False)
+        self._baseline_button.clicked.connect(self._reset_auto_baseline)
+        self._auto_status = QLabel()
+        self._auto_status.setWordWrap(True)
 
         self._card_image = ScalableImageLabel()
         self._card_image.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -979,6 +1018,13 @@ class MainWindow(QMainWindow):
 
         left_layout = QVBoxLayout()
         left_layout.addLayout(controls)
+        automatic_controls = QHBoxLayout()
+        automatic_controls.addWidget(self._calibrate_button)
+        automatic_controls.addWidget(self._auto_mode)
+        automatic_controls.addWidget(self._baseline_button)
+        automatic_controls.addStretch()
+        left_layout.addLayout(automatic_controls)
+        left_layout.addWidget(self._auto_status)
         left_layout.addWidget(self._video, 1)
         left_layout.addWidget(self._status)
         left = QWidget()
@@ -1033,6 +1079,16 @@ class MainWindow(QMainWindow):
         self._language_actions[language].setChecked(True)
         self._input_label.setText(tr(language, "input"))
         self._candidate_label.setText(tr(language, "recognition_candidates"))
+        self._calibrate_button.setText(tr(language, "auto_calibrate"))
+        self._baseline_button.setText(tr(language, "auto_baseline"))
+        mode = max(0, self._auto_mode.currentIndex())
+        self._auto_mode.blockSignals(True)
+        self._auto_mode.clear()
+        for key in ("auto_manual", "auto_test", "auto_recognize"):
+            self._auto_mode.addItem(tr(language, key))
+        self._auto_mode.setCurrentIndex(mode)
+        self._auto_mode.blockSignals(False)
+        self._set_auto_status(self._auto_status_key, **self._auto_status_values)
         self._camera_button.setText(
             tr(language, "camera_stop" if self._camera.is_active else "camera_start")
         )
@@ -1085,6 +1141,8 @@ class MainWindow(QMainWindow):
         self._camera.start(device_id)
 
     def _stop_camera(self) -> None:
+        self._invalidate_calibration()
+        self._latest_frame = None
         self._camera.stop()
         self._camera_selector.setEnabled(self._camera_selector.count() > 0)
         self._camera_button.setText(tr(self._language, "camera_start"))
@@ -1114,6 +1172,8 @@ class MainWindow(QMainWindow):
         self._camera_button.setEnabled(bool(devices))
 
     def _on_camera_error(self, message: str) -> None:
+        self._invalidate_calibration()
+        self._latest_frame = None
         if message == "選択したカメラがWindows上で見つかりません。":
             self._set_status("selected_camera_missing")
         elif message == "カメラの開始に失敗しました。":
@@ -1125,11 +1185,187 @@ class MainWindow(QMainWindow):
         self._camera_button.setText(tr(self._language, "camera_start"))
 
     def _on_camera_opened(self, _message: str) -> None:
+        self._invalidate_calibration()
         self._set_status("camera_in_use", device=self._camera_selector.currentText())
 
     def _on_frame(self, frame: Image) -> None:
         self._latest_frame = frame.copy()
         self._video.set_frame(frame)
+        height, width = frame.shape[:2]
+        if self._calibration is not None and self._calibration.frame_size != (width, height):
+            self._invalidate_calibration()
+            self._set_auto_status("auto_recalibrate")
+            return
+        if self._motion is None or self._auto_mode.currentIndex() == 0:
+            return
+        now = time.monotonic()
+        if now - self._motion_tick < 0.1:
+            return
+        self._motion_tick = now
+        observation = self._motion.update(frame, now)
+        if observation.state == "recalibrate":
+            self._invalidate_calibration()
+            self._set_auto_status("auto_recalibrate")
+            return
+        if observation.state == "moving":
+            self._auto_regions.clear()
+            self._auto_found.clear()
+            self._auto_previous = None
+            self._video.set_motion_regions(())
+        if observation.regions:
+            self._video.set_motion_regions(observation.regions)
+            self._set_auto_status(
+                "auto_changed",
+                count=len(observation.regions),
+                ratio=observation.changed_ratio * 100,
+            )
+            if self._auto_mode.currentIndex() == 2:
+                self._auto_regions = list(observation.regions[:8])
+                self._auto_attempts = 0
+                self._auto_previous = None
+                self._auto_found.clear()
+        elif observation.state in ("moving", "settling"):
+            self._set_auto_status("auto_" + observation.state)
+        elif self._auto_status_key in ("auto_moving", "auto_settling"):
+            self._set_auto_status("auto_watching")
+        if observation.state not in ("moving", "settling"):
+            self._schedule_auto_recognition(now)
+
+    def _set_auto_status(self, key: str, **values: Any) -> None:
+        self._auto_status_key = key
+        self._auto_status_values = values
+        self._auto_status.setText(tr(self._language, key, **values))
+
+    def _cancel_auto_requests(self) -> None:
+        self._request_id += 1
+        self._thread_pool.clear()
+        self._auto_regions.clear()
+        self._auto_found.clear()
+        self._auto_previous = None
+        self._auto_job = None
+        # Running workers finish normally; their generation/identity is checked.
+
+    def _invalidate_calibration(self) -> None:
+        self._cancel_auto_requests()
+        self._calibration = None
+        self._calibration_candidate = None
+        self._motion = None
+        self._calibrate_button.setEnabled(False)
+        self._auto_mode.setCurrentIndex(0)
+        self._auto_mode.setEnabled(False)
+        self._baseline_button.setEnabled(False)
+        self._video.set_motion_regions(())
+        self._set_auto_status("auto_setup")
+
+    def _calibrate_card(self) -> None:
+        if self._calibration_candidate is None or self._manual_frame_size is None:
+            return
+        try:
+            self._calibration = CardCalibration.from_polygon(
+                self._calibration_candidate.polygon, self._manual_frame_size
+            )
+        except ValueError:
+            self._set_auto_status("auto_bad_calibration")
+            return
+        self._auto_mode.setEnabled(True)
+        self._baseline_button.setEnabled(True)
+        self._auto_mode.setCurrentIndex(1)
+        self._reset_auto_baseline()
+
+    def _change_auto_mode(self, _index: int) -> None:
+        self._reset_auto_baseline()
+
+    def _reset_auto_baseline(self) -> None:
+        self._cancel_auto_requests()
+        self._motion = MotionDetector(self._calibration) if self._calibration else None
+        self._motion_tick = 0.0
+        self._video.set_motion_regions(())
+        if self._calibration is not None:
+            short, long = self._calibration.card_size
+            if self._auto_mode.currentIndex() == 0:
+                self._set_auto_status("auto_paused")
+            else:
+                self._set_auto_status("auto_ready", short=short, long=long)
+
+    def _schedule_auto_recognition(self, now: float) -> None:
+        if (
+            not self._auto_regions
+            or self._auto_job is not None
+            or self._motion is None
+            or self._calibration is None
+            or self._thread_pool.activeThreadCount() > 0
+            or not self._index_ready
+            or now < self._auto_next_attempt
+            or self._latest_frame is None
+        ):
+            return
+        self._request_id += 1
+        self._auto_job = (self._request_id, self._motion, self._motion.revision)
+        self._auto_attempts += 1
+        task = _RecognitionTask(
+            self._request_id,
+            self._engine,
+            self._latest_frame.copy(),
+            None,
+            self._auto_regions[0],
+            self._calibration.card_size,
+        )
+        task.signals.completed.connect(self._on_recognition_completed)
+        task.signals.failed.connect(self._on_recognition_failed)
+        self._set_auto_status("auto_checking")
+        self._thread_pool.start(task)
+
+    def _complete_auto_recognition(self, request_id: int, result: RecognitionResult) -> None:
+        job = self._auto_job
+        self._auto_job = None
+        if (
+            job is None
+            or request_id != self._request_id
+            or job[1] is not self._motion
+            or job[2] != self._motion.revision
+            or not self._auto_regions
+            or self._auto_mode.currentIndex() != 2
+        ):
+            return
+        candidate = result.primary if result.is_confident else None
+        previous = self._auto_previous
+        self._auto_previous = candidate
+        same = False
+        if candidate is not None and previous is not None:
+            first = candidate.polygon
+            second = previous.polygon
+            distance = math.hypot(
+                sum(p[0] for p in first) / 4 - sum(p[0] for p in second) / 4,
+                sum(p[1] for p in first) / 4 - sum(p[1] for p in second) / 4,
+            )
+            tolerance = self._calibration.card_size[0] * 0.25 if self._calibration else 20
+            same = candidate.card.code == previous.card.code and distance < tolerance
+        if same and candidate is not None:
+            self._auto_found.append(candidate)
+        if same or self._auto_attempts >= 3:
+            self._auto_regions.pop(0)
+            self._auto_attempts = 0
+            self._auto_previous = None
+        self._auto_next_attempt = time.monotonic() + 0.2
+        if self._auto_regions:
+            return
+        if len(self._auto_found) == 1:
+            self._display_recognition(
+                RecognitionResult(tuple(self._auto_found), result.elapsed_ms, True)
+            )
+            self._set_auto_status("auto_confirmed")
+        elif self._auto_found:
+            self._candidates = tuple(self._auto_found)
+            self._candidate_selector.blockSignals(True)
+            self._candidate_selector.clear()
+            for item in self._candidates:
+                self._candidate_selector.addItem(f"{item.card.code}  {item.card.name}")
+            self._candidate_selector.setCurrentIndex(-1)
+            self._candidate_selector.setEnabled(True)
+            self._candidate_selector.blockSignals(False)
+            self._set_auto_status("auto_multiple", count=len(self._auto_found))
+        else:
+            self._set_auto_status("auto_uncertain")
 
     def _recognize_at(self, x: float, y: float) -> None:
         click = (x, y)
@@ -1143,6 +1379,11 @@ class MainWindow(QMainWindow):
         self._submit_recognition(center, region)
 
     def _submit_recognition(self, click: Point, region: Polygon | None) -> None:
+        if self._auto_mode.currentIndex() != 0:
+            self._auto_mode.setCurrentIndex(0)
+        self._cancel_auto_requests()
+        self._calibration_candidate = None
+        self._calibrate_button.setEnabled(False)
         self._last_click = click
         self._last_region = region
         self._video.set_selection(click, analysis_region=region)
@@ -1152,6 +1393,9 @@ class MainWindow(QMainWindow):
         if self._latest_frame is None:
             self._set_status("start_camera_first")
             return
+
+        height, width = self._latest_frame.shape[:2]
+        self._manual_frame_size = width, height
 
         self._request_id += 1
         task = _RecognitionTask(
@@ -1167,8 +1411,16 @@ class MainWindow(QMainWindow):
         self._thread_pool.start(task)
 
     def _on_recognition_completed(self, request_id: int, result: RecognitionResult) -> None:
+        if self._auto_job is not None and self._auto_job[0] == request_id:
+            self._complete_auto_recognition(request_id, result)
+            return
         if request_id != self._request_id:
             return
+        self._calibration_candidate = result.primary if result.is_confident else None
+        self._calibrate_button.setEnabled(self._calibration_candidate is not None)
+        self._display_recognition(result)
+
+    def _display_recognition(self, result: RecognitionResult) -> None:
         self._candidates = result.candidates
         self._candidate_selector.blockSignals(True)
         self._candidate_selector.clear()
@@ -1190,6 +1442,9 @@ class MainWindow(QMainWindow):
         self._set_status("recognition_complete", guidance=guidance, elapsed=result.elapsed_ms)
 
     def _on_recognition_failed(self, request_id: int, message: str) -> None:
+        if self._auto_job is not None and self._auto_job[0] == request_id:
+            self._complete_auto_recognition(request_id, RecognitionResult((), 0, False))
+            return
         if request_id == self._request_id:
             self._video.set_selection(None)
             self._set_status("recognition_failed", message=message)
