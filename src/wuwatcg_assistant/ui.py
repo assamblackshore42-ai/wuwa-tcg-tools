@@ -1814,7 +1814,8 @@ class MainWindow(QMainWindow):
         previous_stage = setup.stage
         setup.complete(job[2], result)
         if previous_stage == SetupStage.FRONT and setup.stage == SetupStage.BACK:
-            self._display_recognition(result)
+            # Registration cards may reveal the deck; keep them out of the result UI.
+            self._clear_result()
             assert setup.front is not None
             self._video.set_selection(None, analysis_region=setup.back_capture_region)
         self._update_setup_status()
@@ -1830,6 +1831,7 @@ class MainWindow(QMainWindow):
             self._update_setup_status()
             return
         self._back_capture_error = False
+        self._clear_result()
         assert setup.calibration is not None
         self._apply_calibration(setup.calibration)
         assert setup.pattern is not None and setup.back_region is not None

@@ -66,6 +66,25 @@ def front_step(window, scene):
     assert window._setup.stage == SetupStage.BACK
 
 
+def test_registration_keeps_the_sample_card_out_of_results(window, scene):
+    front_step(window, scene)
+    assert window._setup.front is not None
+    assert window._candidates == ()
+    assert not window._candidate_selector.isEnabled()
+    assert window._card_image._source_pixmap.isNull()
+
+    feed(window, scene[1], 2, EMPTY)
+    window._confirm_back_button.click()
+    assert window._setup.stage == SetupStage.READY
+    assert window._image_area.currentWidget() is window._card_image
+    assert window._candidates == ()
+    assert not window._candidate_selector.isEnabled()
+    assert window._card_image._source_pixmap.isNull()
+    window.set_language(Language.EN)
+    assert window._candidates == ()
+    assert window._card_image._source_pixmap.isNull()
+
+
 def test_step_guide_tracks_completion_language_and_camera_restart(window, scene):
     front, back, result = scene
     window._index_ready = True
