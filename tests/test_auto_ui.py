@@ -38,6 +38,14 @@ def calibrated_window(qtbot):
     window.close()
 
 
+def prepare_automatic(window):
+    window._auto_mode.setCurrentIndex(2)
+    window._motion.update(window._latest_frame, 0)
+    window._motion.update(window._latest_frame, 0.3)
+    window._auto_regions = [POLYGON]
+    window._auto_region_revisions[POLYGON] = window._motion.region_revision(POLYGON)
+
+
 def test_calibration_starts_in_difference_only_mode(calibrated_window):
     window = calibrated_window
     assert window._calibration.card_size == (60, 90)
@@ -57,8 +65,7 @@ def test_calibration_starts_in_difference_only_mode(calibrated_window):
 
 def test_auto_requires_separate_confirmations_and_does_not_queue_frames(calibrated_window):
     window = calibrated_window
-    window._auto_mode.setCurrentIndex(2)
-    window._auto_regions = [POLYGON]
+    prepare_automatic(window)
     with patch.object(window._thread_pool, "start") as start:
         window._schedule_auto_recognition(time.monotonic())
         first_id = window._request_id
@@ -77,11 +84,12 @@ def test_auto_requires_separate_confirmations_and_does_not_queue_frames(calibrat
 
 def test_new_motion_discards_in_flight_result(calibrated_window):
     window = calibrated_window
-    window._auto_mode.setCurrentIndex(2)
-    window._auto_regions = [POLYGON]
+    prepare_automatic(window)
     with patch.object(window._thread_pool, "start"):
         window._schedule_auto_recognition(time.monotonic())
-    window._motion.revision += 1
+    moved = window._latest_frame.copy()
+    moved[60:150, 80:140] = 180
+    window._motion.update(moved, 1)
     with patch.object(window, "_display_recognition") as display:
         window._on_recognition_completed(window._request_id, CONFIDENT)
         display.assert_not_called()
@@ -90,8 +98,7 @@ def test_new_motion_discards_in_flight_result(calibrated_window):
 
 def test_failed_auto_matching_preserves_previous_card(calibrated_window):
     window = calibrated_window
-    window._auto_mode.setCurrentIndex(2)
-    window._auto_regions = [POLYGON]
+    prepare_automatic(window)
     with patch.object(window._thread_pool, "start"):
         for _ in range(3):
             window._schedule_auto_recognition(time.monotonic() + 1)
@@ -101,10 +108,62 @@ def test_failed_auto_matching_preserves_previous_card(calibrated_window):
     assert not window._auto_regions
 
 
+def test_distant_motion_does_not_discard_confirmation(calibrated_window):
+    window = calibrated_window
+    prepare_automatic(window)
+    with patch.object(window._thread_pool, "start"):
+        window._schedule_auto_recognition(time.monotonic())
+        arm = window._latest_frame.copy()
+        arm[20:210, 245:275] = (100, 160, 200)
+        with patch("wuwatcg_assistant.ui.time.monotonic", return_value=1):
+            window._on_frame(arm)
+        window._on_recognition_completed(window._request_id, CONFIDENT)
+        assert window._auto_previous == CANDIDATE
+        assert window._auto_regions == [POLYGON]
+        window._schedule_auto_recognition(time.monotonic() + 1)
+        window._on_recognition_completed(window._request_id, CONFIDENT)
+    assert window._auto_status_key == "auto_confirmed"
+
+
+def test_new_settled_region_does_not_replace_a_pending_card(calibrated_window):
+    window = calibrated_window
+    prepare_automatic(window)
+    window._auto_previous = CANDIDATE
+    second = window._latest_frame.copy()
+    second[60:150, 230:290] = (120, 180, 220)
+    with patch.object(window._thread_pool, "start"):
+        with patch("wuwatcg_assistant.ui.time.monotonic", return_value=1) as clock:
+            window._on_frame(second)
+            clock.return_value = 1.3
+            window._on_frame(second)
+    assert len(window._auto_regions) == 2
+    assert window._auto_regions[0] == POLYGON
+    assert window._auto_previous == CANDIDATE
+
+
+def test_motion_invalidates_only_its_own_pending_region(calibrated_window):
+    window = calibrated_window
+    prepare_automatic(window)
+    other = ((230.0, 60.0), (290.0, 60.0), (290.0, 150.0), (230.0, 150.0))
+    window._auto_regions.append(other)
+    window._auto_region_revisions[other] = window._motion.region_revision(other)
+    with patch.object(window._thread_pool, "start"):
+        window._schedule_auto_recognition(time.monotonic())
+        old_id = window._request_id
+        moved = window._latest_frame.copy()
+        moved[60:150, 80:140] = 180
+        with patch("wuwatcg_assistant.ui.time.monotonic", return_value=1):
+            window._on_frame(moved)
+        assert window._auto_regions == [other]
+        window._on_recognition_completed(old_id, CONFIDENT)
+        assert window._auto_previous is None
+        window._schedule_auto_recognition(time.monotonic() + 1)
+        assert window._auto_job[2] == other
+
+
 def test_manual_selection_pauses_auto_and_rejects_old_results(calibrated_window):
     window = calibrated_window
-    window._auto_mode.setCurrentIndex(2)
-    window._auto_regions = [POLYGON]
+    prepare_automatic(window)
     with patch.object(window._thread_pool, "start"):
         window._schedule_auto_recognition(time.monotonic())
         auto_id = window._request_id
@@ -130,7 +189,7 @@ def test_camera_stop_and_resolution_change_invalidate_calibration(calibrated_win
 
 def test_language_change_preserves_mode_and_multiple_frames_need_same_card(calibrated_window):
     window = calibrated_window
-    window._auto_mode.setCurrentIndex(2)
+    prepare_automatic(window)
     window.set_language(Language.EN)
     assert window._auto_mode.currentIndex() == 2
     window._auto_regions = [POLYGON]

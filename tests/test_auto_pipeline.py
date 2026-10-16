@@ -77,11 +77,18 @@ def test_changed_region_recognizes_new_card_and_ignores_unchanged_neighbor(qtbot
         window._on_frame(after)
         clock.return_value = 11.6
         window._on_frame(after)
+        # Keep a distant arm moving during both real Qt recognition passes.
+        arm = after.copy()
+        arm[20:180, 270:305] = (100, 160, 200)
+        clock.return_value = 11.66
+        window._on_frame(arm)
         qtbot.waitUntil(lambda: window._auto_job is None, timeout=10_000)
         assert window._auto_previous.card.code == second.code
         assert window._candidates[0].card.code == first.code
         clock.return_value = 12
-        window._on_frame(after)
+        arm = after.copy()
+        arm[20:180, 310:345] = (100, 160, 200)
+        window._on_frame(arm)
         qtbot.waitUntil(lambda: window._auto_status_key == "auto_confirmed", timeout=10_000)
     assert window._candidates[0].card.code == second.code
     window.close()

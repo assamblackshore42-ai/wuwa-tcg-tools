@@ -125,6 +125,10 @@ class VideoWidget(QWidget):
         self.update()
 
     @property
+    def motion_regions(self) -> tuple[Polygon, ...]:
+        return self._motion_regions
+
+    @property
     def recognition_outline_color(self) -> QColor:
         return QColor(self._recognition_outline_color)
 
@@ -882,12 +886,14 @@ class MainWindow(QMainWindow):
         self._manual_frame_size: tuple[int, int] | None = None
         self._motion: MotionDetector | None = None
         self._motion_tick = 0.0
-        self._auto_job: tuple[int, MotionDetector, int] | None = None
+        self._auto_job: tuple[int, MotionDetector, Polygon, int] | None = None
         self._auto_regions: list[Polygon] = []
+        self._auto_region_revisions: dict[Polygon, int] = {}
         self._auto_change_mask: Image | None = None
         self._auto_attempts = 0
         self._auto_previous: RecognitionCandidate | None = None
         self._auto_found: list[RecognitionCandidate] = []
+        self._auto_found_revisions: dict[Polygon, tuple[Polygon, int]] = {}
         self._auto_next_attempt = 0.0
         self._auto_status_key = "auto_setup"
         self._auto_status_values: dict[str, Any] = {}
@@ -1214,30 +1220,71 @@ class MainWindow(QMainWindow):
             self._invalidate_calibration()
             self._set_auto_status("auto_recalibrate")
             return
-        if observation.state == "moving":
-            self._auto_regions.clear()
-            self._auto_found.clear()
-            self._auto_previous = None
-            self._video.set_motion_regions(())
+        self._discard_changed_auto_regions()
+        outlines = tuple(
+            region for region in self._video.motion_regions if self._motion.is_region_still(region)
+        )
+        self._video.set_motion_regions(outlines)
         if observation.regions:
-            self._video.set_motion_regions(observation.regions)
+            self._video.set_motion_regions((outlines + observation.regions)[-8:])
             self._set_auto_status(
                 "auto_changed",
                 count=len(observation.regions),
                 ratio=observation.changed_ratio * 100,
             )
             if self._auto_mode.currentIndex() == 2:
-                self._auto_regions = list(observation.regions[:8])
-                self._auto_change_mask = observation.change_mask
-                self._auto_attempts = 0
-                self._auto_previous = None
-                self._auto_found.clear()
-        elif observation.state in ("moving", "settling"):
+                if not self._auto_regions:
+                    self._auto_change_mask = observation.change_mask
+                    self._auto_attempts = 0
+                    self._auto_previous = None
+                    self._auto_found.clear()
+                    self._auto_found_revisions.clear()
+                elif observation.change_mask is not None:
+                    self._auto_change_mask = (
+                        observation.change_mask
+                        if self._auto_change_mask is None
+                        else cv2.bitwise_or(self._auto_change_mask, observation.change_mask)
+                    )
+                for region in observation.regions:
+                    if len(self._auto_regions) >= 8:
+                        break
+                    if region not in self._auto_regions:
+                        self._auto_regions.append(region)
+                        self._auto_region_revisions[region] = self._motion.region_revision(region)
+        elif observation.state in ("moving", "settling") and not self._auto_regions:
             self._set_auto_status("auto_" + observation.state)
         elif self._auto_status_key in ("auto_moving", "auto_settling"):
             self._set_auto_status("auto_watching")
-        if observation.state not in ("moving", "settling"):
-            self._schedule_auto_recognition(now)
+        self._schedule_auto_recognition(now)
+
+    def _discard_changed_auto_regions(self) -> None:
+        if self._motion is None:
+            return
+        first = self._auto_regions[0] if self._auto_regions else None
+        self._auto_regions = [
+            region
+            for region in self._auto_regions
+            if self._auto_region_revisions.get(region, self._motion.region_revision(region))
+            == self._motion.region_revision(region)
+        ]
+        self._auto_region_revisions = {
+            region: version
+            for region, version in self._auto_region_revisions.items()
+            if region in self._auto_regions
+        }
+        if first is not None and (not self._auto_regions or self._auto_regions[0] != first):
+            self._auto_attempts = 0
+            self._auto_previous = None
+            self._auto_next_attempt = 0.0
+        self._auto_found = [
+            item
+            for item in self._auto_found
+            if self._motion.region_revision(self._auto_found_revisions[item.polygon][0])
+            == self._auto_found_revisions[item.polygon][1]
+        ]
+        self._auto_found_revisions = {
+            item.polygon: self._auto_found_revisions[item.polygon] for item in self._auto_found
+        }
 
     def _set_auto_status(self, key: str, **values: Any) -> None:
         self._auto_status_key = key
@@ -1248,8 +1295,10 @@ class MainWindow(QMainWindow):
         self._request_id += 1
         self._thread_pool.clear()
         self._auto_regions.clear()
+        self._auto_region_revisions.clear()
         self._auto_change_mask = None
         self._auto_found.clear()
+        self._auto_found_revisions.clear()
         self._auto_previous = None
         self._auto_job = None
         # Running workers finish normally; their generation/identity is checked.
@@ -1308,8 +1357,16 @@ class MainWindow(QMainWindow):
             or self._latest_frame is None
         ):
             return
+        if not self._motion.is_region_still(self._auto_regions[0]):
+            return
         self._request_id += 1
-        self._auto_job = (self._request_id, self._motion, self._motion.revision)
+        region = self._auto_regions[0]
+        self._auto_job = (
+            self._request_id,
+            self._motion,
+            region,
+            self._motion.region_revision(region),
+        )
         self._auto_attempts += 1
         task = _RecognitionTask(
             self._request_id,
@@ -1332,8 +1389,9 @@ class MainWindow(QMainWindow):
             job is None
             or request_id != self._request_id
             or job[1] is not self._motion
-            or job[2] != self._motion.revision
             or not self._auto_regions
+            or job[2] != self._auto_regions[0]
+            or job[3] != self._motion.region_revision(job[2])
             or self._auto_mode.currentIndex() != 2
         ):
             return
@@ -1352,8 +1410,9 @@ class MainWindow(QMainWindow):
             same = candidate.card.code == previous.card.code and distance < tolerance
         if same and candidate is not None:
             self._auto_found.append(candidate)
+            self._auto_found_revisions[candidate.polygon] = (job[2], job[3])
         if same or self._auto_attempts >= 3:
-            self._auto_regions.pop(0)
+            self._auto_region_revisions.pop(self._auto_regions.pop(0), None)
             self._auto_attempts = 0
             self._auto_previous = None
         self._auto_next_attempt = time.monotonic() + 0.2

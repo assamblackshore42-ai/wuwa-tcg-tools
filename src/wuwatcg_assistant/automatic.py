@@ -143,10 +143,18 @@ class MotionDetector:
                     box = ((left, top), (right, top), (right, bottom), (left, bottom))
                     boxes.remove(existing)
             boxes.append(box)
+        stable_boxes: list[Polygon] = []
+        for box in boxes:
+            if self.is_region_still(box):
+                stable_boxes.append(box)
+            else:
+                protected[self._slices(box)] = True
         refresh = settled & ~protected
         self._baseline[refresh] = smoothed[refresh]
         state = "moving" if has_motion else "settling" if not bool(settled.all()) else "watching"
-        return MotionObservation("changed" if boxes else state, tuple(boxes), ratio, difference)
+        return MotionObservation(
+            "changed" if stable_boxes else state, tuple(stable_boxes), ratio, difference
+        )
 
 
 def _overlaps(first: Polygon, second: Polygon) -> bool:
