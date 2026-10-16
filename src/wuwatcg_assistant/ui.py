@@ -60,6 +60,7 @@ from PySide6.QtWidgets import (
 from .automatic import CardCalibration, MotionDetector, MotionProposal
 from .camera import CameraController
 from .card_back import CardBackPattern, extract_fixed_card, fixed_card_polygon
+from .card_zones import card_zone_rects
 from .catalog import CardCatalog
 from .i18n import Language, tr
 from .match_theme import (
@@ -102,6 +103,7 @@ class VideoWidget(QWidget):
         self._drag_origin: QPointF | None = None
         self._drag_position: QPointF | None = None
         self._recognition_outline_color = QColor("#5ce1e6")
+        self._card_zones_visible = True
         self._language = Language.JA
         self._capture_size: tuple[float, float] | None = None
         self._capture_center: Point = (0.0, 0.0)
@@ -182,6 +184,14 @@ class VideoWidget(QWidget):
         if not color.isValid():
             return
         self._recognition_outline_color = QColor(color)
+        self.update()
+
+    @property
+    def card_zones_visible(self) -> bool:
+        return self._card_zones_visible
+
+    def set_card_zones_visible(self, visible: bool) -> None:
+        self._card_zones_visible = visible
         self.update()
 
     def set_language(self, language: Language) -> None:
@@ -280,6 +290,8 @@ class VideoWidget(QWidget):
 
         target = self._target_rect()
         painter.drawPixmap(target, self._pixmap, QRectF(self._pixmap.rect()))
+        if self._card_zones_visible:
+            self._draw_card_zones(painter, target)
         region = self.capture_region
         if region is not None:
             color = QColor("#ffd166" if self.capture_region_valid else "#ff5263")
@@ -311,6 +323,33 @@ class VideoWidget(QWidget):
             painter.setPen(QPen(QColor("#ffd166"), 2, Qt.PenStyle.DashLine))
             painter.setBrush(QBrush(QColor(255, 209, 102, 35)))
             painter.drawRect(QRectF(self._drag_origin, self._drag_position).normalized())
+
+    def _draw_card_zones(self, painter: QPainter, target: QRectF) -> None:
+        scale = min(target.width() / 1500, target.height() / 820)
+        painter.save()
+        painter.setClipRect(target)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor("white"), 2))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        font = QFont(self.font())
+        font.setPixelSize(max(9, round(23 * scale)))
+        font.setBold(True)
+        painter.setFont(font)
+        for key, (x, y, width, height) in card_zone_rects(target.width(), target.height()):
+            rect = QRectF(
+                target.left() + x,
+                target.top() + y,
+                width,
+                height,
+            )
+            painter.drawRoundedRect(rect, 5 * scale, 5 * scale)
+            label = rect.adjusted(4, 0, -4, -max(5, 12 * scale))
+            painter.drawText(
+                label,
+                Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom,
+                tr(self._language, key),
+            )
+        painter.restore()
 
     def _target_rect(self) -> QRectF:
         if self._source_size is None:
@@ -1003,6 +1042,11 @@ class MainWindow(QMainWindow):
         self._settings_menu.addAction(self._outline_color_action)
         self._language_menu = QMenu(self._settings_menu)
         self._settings_menu.addMenu(self._language_menu)
+        self._card_zones_action = QAction(self._settings_menu)
+        self._card_zones_action.setCheckable(True)
+        self._card_zones_action.setChecked(self._video.card_zones_visible)
+        self._card_zones_action.toggled.connect(self._video.set_card_zones_visible)
+        self._settings_menu.addAction(self._card_zones_action)
         self._language_action_group = QActionGroup(self._language_menu)
         self._language_action_group.setExclusive(True)
         self._language_actions: dict[Language, QAction] = {}
@@ -1210,6 +1254,7 @@ class MainWindow(QMainWindow):
         self._settings_button.setAccessibleName(tr(language, "settings"))
         self._outline_color_action.setText(tr(language, "recognition_outline_color"))
         self._language_menu.setTitle(tr(language, "language"))
+        self._card_zones_action.setText(tr(language, "card_zones"))
         self._language_actions[language].setChecked(True)
         self._input_label.setText(tr(language, "input"))
         self._candidate_label.setText(tr(language, "recognition_candidates"))
