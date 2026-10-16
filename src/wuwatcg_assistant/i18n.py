@@ -19,10 +19,10 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "auto_recognize": "自動認識",
         "auto_setup": "表向きのカードをドラッグ認識し、四隅を確認してサイズを設定してください。",
         "auto_ready": (
-            "サイズ {short:.0f} × {long:.0f} px。盤面を静止させてからカードを置いてください。"
+            "サイズ {short:.0f} × {long:.0f} px。置く場所を静止させてからカードを置いてください。"
         ),
-        "auto_moving": "動きを検出中… 映像全体の静止を待っています。",
-        "auto_settling": "静止を確認中…",
+        "auto_moving": "動きを検出中… 候補ごとに周辺の静止を確認します。",
+        "auto_settling": "候補周辺の静止を確認中…",
         "auto_watching": "監視中。カードを置くと、変化した場所に橙色の点線枠を表示します。",
         "auto_paused": "自動検出は停止中です。差分テストまたは自動認識を選ぶと再開します。",
         "auto_changed": "変化を検出: {count}領域・映像の{ratio:.1f}%（橙色の点線枠）",
@@ -103,9 +103,11 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "auto_test": "Difference test (no matching)",
         "auto_recognize": "Automatic recognition",
         "auto_setup": "Drag to recognize a face-up card, check its corners, then set its size.",
-        "auto_ready": "Size {short:.0f} × {long:.0f} px. Let the board settle, then place a card.",
-        "auto_moving": "Motion detected. Waiting for the entire view to settle…",
-        "auto_settling": "Checking stillness…",
+        "auto_ready": (
+            "Size {short:.0f} × {long:.0f} px. Let the card area settle, then place a card."
+        ),
+        "auto_moving": "Motion detected. Checking each candidate's surroundings independently…",
+        "auto_settling": "Checking stillness around candidates…",
         "auto_watching": "Watching. Place a card to see orange dashed change boxes.",
         "auto_paused": (
             "Detection paused. Select difference test or automatic recognition to resume."
@@ -180,9 +182,9 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "auto_test": "差分测试（不匹配）",
         "auto_recognize": "自动识别",
         "auto_setup": "拖动识别一张正面卡牌，确认四角后设置尺寸。",
-        "auto_ready": "尺寸 {short:.0f} × {long:.0f} px。等待画面静止后放置卡牌。",
-        "auto_moving": "检测到移动，等待整个画面静止…",
-        "auto_settling": "正在确认静止…",
+        "auto_ready": "尺寸 {short:.0f} × {long:.0f} px。等待放置区域静止后放置卡牌。",
+        "auto_moving": "检测到移动，正在分别确认候选区域周围是否静止…",
+        "auto_settling": "正在确认候选区域周围静止…",
         "auto_watching": "正在监控。放置卡牌后，变化区域将显示橙色虚线框。",
         "auto_paused": "检测已暂停。请选择差分测试或自动识别以继续。",
         "auto_changed": "检测到变化：{count}个区域，占画面{ratio:.1f}%（橙色虚线框）",

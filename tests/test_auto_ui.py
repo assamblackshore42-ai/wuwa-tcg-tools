@@ -131,11 +131,13 @@ def test_new_settled_region_does_not_replace_a_pending_card(calibrated_window):
     window._auto_previous = CANDIDATE
     second = window._latest_frame.copy()
     second[60:150, 230:290] = (120, 180, 220)
-    with patch.object(window._thread_pool, "start"):
-        with patch("wuwatcg_assistant.ui.time.monotonic", return_value=1) as clock:
-            window._on_frame(second)
-            clock.return_value = 1.3
-            window._on_frame(second)
+    with (
+        patch.object(window._thread_pool, "start"),
+        patch("wuwatcg_assistant.ui.time.monotonic", return_value=1) as clock,
+    ):
+        window._on_frame(second)
+        clock.return_value = 1.3
+        window._on_frame(second)
     assert len(window._auto_regions) == 2
     assert window._auto_regions[0] == POLYGON
     assert window._auto_previous == CANDIDATE
