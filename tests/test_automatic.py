@@ -95,9 +95,13 @@ def test_soft_shadow_preserving_background_texture_is_ignored() -> None:
     shadow[55:155, 75:145] = 0.5
     shadow = cv2.GaussianBlur(shadow, (0, 0), 12)
     after = (before * (1 - shadow[:, :, None])).astype(np.uint8)
-    result = settled_change(before, after)
+    detector = MotionDetector(CardCalibration.from_polygon(CARD, (320, 240)))
+    detector.update(before, 0)
+    detector.update(before, 0.3)
+    result = detector.update(after, 1)
     assert result.changed_ratio > 0
     assert result.regions == ()
+    assert detector.update(after, 1.6).regions == ()
 
 
 def test_rotated_card_survives_shape_filtering() -> None:

@@ -96,15 +96,16 @@ class MotionDetector:
                 if self.back_pattern is not None and self.back_pattern.matches(frame, region)
             ]
             self._baseline = smoothed.copy()
-            self._previous = gray
+            self._previous = smoothed
             self._last_motion = np.full(gray.shape, now, dtype=np.float64)
             self._versions = np.zeros(gray.shape, dtype=np.int64)
             return MotionObservation("settling")
 
         # A changed area proportional to a card also catches small/slow motions.
         card_area = self.calibration.card_size[0] * self.calibration.card_size[1] * scale**2
-        moving = cv2.absdiff(gray, self._previous) > 18
-        self._previous = gray
+        illumination_sigma = max(2.0, self.calibration.card_size[0] * scale * 0.1)
+        moving = _motion_pixels(self._previous, smoothed, illumination_sigma)
+        self._previous = smoothed
         assert self._last_motion is not None and self._versions is not None
         has_motion = np.count_nonzero(moving) > max(8, card_area * 0.015)
         if has_motion:
@@ -117,11 +118,14 @@ class MotionDetector:
         difference = (cv2.absdiff(gray, baseline_gray) > 24).astype(np.uint8) * 255
         ratio = float(np.count_nonzero(difference) / difference.size)
         settled = now - self._last_motion >= self.settle_seconds
-        if ratio > 0.65 and bool(settled.all()):
+        if (
+            ratio > 0.65
+            and bool(settled.all())
+            and np.count_nonzero(_motion_pixels(self._baseline, smoothed, illumination_sigma))
+            > difference.size * 0.1
+        ):
             return MotionObservation("recalibrate", changed_ratio=ratio)
-        shadow = _shadow_pixels(
-            self._baseline, smoothed, max(2.0, self.calibration.card_size[0] * scale * 0.1)
-        )
+        shadow = _shadow_pixels(self._baseline, smoothed, illumination_sigma)
         difference[shadow] = 0
         closed = cv2.morphologyEx(difference, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
         contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -198,11 +202,11 @@ def _overlaps(first: Polygon, second: Polygon) -> bool:
     )
 
 
-def _shadow_pixels(before: Image, after: Image, sigma: float) -> Image:
-    """Ignore smooth dimming that preserves the background's color/texture.
+def _illumination_residual(before: Image, after: Image, sigma: float) -> tuple[Image, Image]:
+    """Fit smooth lighting changes while retaining new edges and artwork.
 
-    A locally estimated gain cannot explain abrupt new edges or artwork as
-    well as a broad shadow. This is a heuristic, not semantic shadow detection.
+    Both shadow arrival and departure must leave the local motion history
+    unchanged. Bound the gain so a new object in darkness still counts as motion.
     """
     previous = before.astype(np.float32)
     current = after.astype(np.float32)
@@ -210,9 +214,23 @@ def _shadow_pixels(before: Image, after: Image, sigma: float) -> Image:
     new_light = cv2.cvtColor(current, cv2.COLOR_BGR2GRAY)
     local_old = cv2.GaussianBlur(old_light, (0, 0), sigma)
     local_new = cv2.GaussianBlur(new_light, (0, 0), sigma)
-    gain = local_new / np.maximum(local_old, 1.0)
+    gain = np.clip(local_new / np.maximum(local_old, 1.0), 0.35, 1 / 0.35)
     residual = np.max(np.abs(current - previous * gain[:, :, None]), axis=2)
-    return (old_light > 30) & (gain >= 0.35) & (gain < 0.98) & (residual < 10)
+    return gain, residual
+
+
+def _motion_pixels(before: Image, after: Image, sigma: float) -> Image:
+    old_gray = cv2.cvtColor(before, cv2.COLOR_BGR2GRAY)
+    new_gray = cv2.cvtColor(after, cv2.COLOR_BGR2GRAY)
+    _, residual = _illumination_residual(before, after, sigma)
+    return (cv2.absdiff(old_gray, new_gray) > 18) & (residual > 18)
+
+
+def _shadow_pixels(before: Image, after: Image, sigma: float) -> Image:
+    """Suppress lighting-only changes, including a shadow becoming lighter."""
+    gain, residual = _illumination_residual(before, after, sigma)
+    old_light = cv2.cvtColor(before, cv2.COLOR_BGR2GRAY)
+    return (old_light > 30) & (np.abs(gain - 1) > 0.02) & (residual < 10)
 
 
 def _card_shaped_change(contour: Image, card_size: tuple[float, float], scale: float) -> bool:
