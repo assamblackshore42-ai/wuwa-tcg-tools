@@ -2,10 +2,10 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
-from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtGui import QColor, QPixmap, QResizeEvent
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QColor, QKeyEvent, QPixmap, QResizeEvent
 from PySide6.QtTest import QSignalSpy, QTest
-from PySide6.QtWidgets import QSizePolicy, QSplitter
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QSizePolicy, QSplitter
 
 from wuwatcg_assistant.catalog import Card, CardCatalog
 from wuwatcg_assistant.i18n import Language, tr
@@ -308,6 +308,103 @@ def test_turn_action_status_follows_toggle_language_change_and_reset(qtbot: obje
     assert status.text() == "已使用"
     button.click()
     assert status.text() == "未使用"
+
+
+def test_match_shortcuts_use_single_keys_and_follow_button_behavior(qapp: QApplication) -> None:
+    window = MainWindow(CardCatalog(cards=()), build_index=False)
+    window.show()
+    window.activateWindow()
+    qapp.processEvents()
+    try:
+        # Focus a child control to exercise window-wide routing of plain letters.
+        target = window._life_counter._value
+        target.setFocus()
+        for key, action in (
+            (Qt.Key.Key_A, "level_up"),
+            (Qt.Key.Key_S, "switch"),
+            (Qt.Key.Key_D, "charge"),
+        ):
+            QTest.keyClick(target, key)
+            assert action in window._turn_state.used_actions
+            QTest.keyClick(target, key)
+            assert action not in window._turn_state.used_actions
+
+        QTest.keyClick(target, Qt.Key.Key_Right)
+        assert window._life_counter.life == 21
+        QTest.keyClick(target, Qt.Key.Key_Left)
+        assert window._life_counter.life == 20
+        window._life_counter._value.setValue(0)
+        QTest.keyClick(target, Qt.Key.Key_Left)
+        assert window._life_counter.life == 0
+        window._life_counter._value.setValue(999)
+        QTest.keyClick(target, Qt.Key.Key_Right)
+        assert window._life_counter.life == 999
+
+        for key, status in (
+            (Qt.Key.Key_Q, BattleStatus.PLAYER_ONE_ADVANTAGE),
+            (Qt.Key.Key_W, BattleStatus.EVEN),
+            (Qt.Key.Key_E, BattleStatus.PLAYER_TWO_ADVANTAGE),
+        ):
+            QTest.keyClick(target, key)
+            assert window._battle_status.status == status
+            assert window._battle_status._status_buttons[status].isChecked()
+
+        QTest.keyClick(target, Qt.Key.Key_A)
+        QTest.keyClick(target, Qt.Key.Key_S)
+        QTest.keyClick(target, Qt.Key.Key_D)
+        QTest.keyClick(target, Qt.Key.Key_R)
+        assert window._turn_state.used_actions == frozenset()
+        assert window._battle_status.status == BattleStatus.PLAYER_TWO_ADVANTAGE
+
+        # The keycap labels survive translation alongside their associated controls.
+        window.set_language(Language.EN)
+        assert {label.text() for label in window.findChildren(QLabel, "shortcutHint")} == {
+            "A",
+            "S",
+            "D",
+            "←",
+            "→",
+            "Q",
+            "W",
+            "E",
+            "R",
+        }
+    finally:
+        window.close()
+
+
+def test_match_shortcuts_ignore_modifiers_repeat_hidden_controls_and_dialogs(
+    qapp: QApplication,
+) -> None:
+    window = MainWindow(CardCatalog(cards=()), build_index=False)
+    window.show()
+    window.activateWindow()
+    qapp.processEvents()
+    try:
+        for modifiers in (Qt.KeyboardModifier.ControlModifier, Qt.KeyboardModifier.AltModifier):
+            QTest.keyClick(window, Qt.Key.Key_A, modifiers)
+            assert window._turn_state.used_actions == frozenset()
+
+        repeat = QKeyEvent(
+            QEvent.Type.KeyPress, Qt.Key.Key_A, Qt.KeyboardModifier.NoModifier, "a", True
+        )
+        qapp.sendEvent(window, repeat)
+        assert window._turn_state.used_actions == frozenset()
+
+        window._life_counter._close_button.click()
+        QTest.keyClick(window, Qt.Key.Key_Right)
+        assert window._life_counter.life == 20
+
+        dialog = QDialog(window)
+        dialog.setModal(True)
+        dialog.show()
+        dialog.activateWindow()
+        qapp.processEvents()
+        QTest.keyClick(dialog, Qt.Key.Key_A)
+        assert window._turn_state.used_actions == frozenset()
+        dialog.close()
+    finally:
+        window.close()
 
 
 def test_recognition_candidates_use_compact_selector_without_confidence(qtbot: object) -> None:

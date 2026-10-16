@@ -27,6 +27,19 @@ DesktopとWebは[共有React UI](packages/match-ui/README.md)を利用します�
 Qt版のテーマは `src/wuwatcg_assistant/match_theme.py` にまとめ、
 `packages/match-ui/src/` の共有React UIに配色・角丸・使用済み表示を合わせています。
 
+アシスタントのウィンドウがアクティブなとき、以下のキーだけで操作できます。
+各操作のそばにも小さくキーを表示します。ShiftやCtrlは不要です。
+
+| キー | 操作 |
+| --- | --- |
+| A / S / D | レベルアップ / 切り替え / チャージの使用状態を切替 |
+| → / ← | ライフを1増やす / 1減らす |
+| Q / W / E | P1 優勢 / 互角 / P2 優勢を選択 |
+| R | ターン内行動をすべて未使用に戻す |
+
+長押しによる連続操作は行いません。設定メニューやダイアログの表示中は無効です。
+ライフカウンターを隠している間はライフのショートカットも無効です。
+
 ## ライセンス
 
 match-managerの `apps/match-manager/` 内の自作部分は、[MITライセンス](apps/match-manager/LICENSE)で公開しています。
