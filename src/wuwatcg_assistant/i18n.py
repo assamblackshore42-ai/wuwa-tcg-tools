@@ -12,6 +12,8 @@ class Language(StrEnum):
 
 TRANSLATIONS: dict[Language, dict[str, str]] = {
     Language.JA: {
+        "guided_auto_hint": "認識すると自動で次へ進みます",
+        "guided_start_hint": "カメラを開始すると登録が始まります",
         "guided_step_card": "カード登録",
         "guided_step_back": "裏面登録",
         "guided_progress": "登録手順：{current} / 2",
@@ -19,27 +21,22 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "guided_back_capture_error": (
             "取得できませんでした。カード全体が枠内に収まっているか確認し、もう一度「裏面確定」を押してください。"
         ),
-        "guided_wait_camera": "カメラを開始して登録を進めます",
-        "guided_wait_camera_instructions": (
-            "カメラ起動後、カード登録と裏面の取得を順番に進めます。"
-        ),
-        "guided_front": "1 / 2　カードの登録",
+        "guided_wait_camera": "カメラを開始してください",
+        "guided_wait_camera_instructions": ("カメラ起動後、表向きのカードを1枚置いてください。"),
+        "guided_front": "カードを映してください",
         "guided_front_instructions": (
-            "中央の点線枠内に、表向きのカードを1枚置いて手を離して"
-            "ください。静止したカードを確認すると自動で次へ進みます。"
+            "中央の点線枠内に、表向きのカードを1枚置いて手を離してください。"
         ),
-        "guided_back": "2 / 2　裏面の登録",
+        "guided_back": "裏面を枠に合わせてください",
         "guided_back_instructions": (
-            "枠に裏向きのカードを合わせ、「裏面確定」を押してください。枠内の画像を取得します。"
+            "裏向きのカードを中央の固定枠に置き、\n位置を確認して確定してください。"
         ),
         "guided_ready": "登録完了",
         "guided_ready_instructions": (
             "カードと裏面を登録し、自動認識を開始しました。カメ"
             "ラを動かした場合は再接続して登録し直してください。"
         ),
-        "guided_index": (
-            "カード画像を準備しています。表向きのカードを中央の枠内に置いてお待ちください。"
-        ),
+        "guided_index": "カード画像を準備しています…",
         "guided_size_pending": "カードサイズ：登録待ち",
         "guided_back_pending": "裏面：登録待ち（必須）",
         "guided_back_registered": "裏面：登録済み（{mode}）",
@@ -137,6 +134,8 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "p2_advantage_short": "P2 優勢",
     },
     Language.EN: {
+        "guided_auto_hint": "Recognition advances automatically",
+        "guided_start_hint": "Registration begins when the camera starts",
         "guided_step_card": "Card",
         "guided_step_back": "Card back",
         "guided_progress": "Registration step {current} of 2",
@@ -144,28 +143,24 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "guided_back_capture_error": (
             "Capture failed. Check that the complete card is inside the frame and confirm again."
         ),
-        "guided_wait_camera": "Start the camera to register your card",
+        "guided_wait_camera": "Start your camera",
         "guided_wait_camera_instructions": (
-            "Register a card first, then align its back with the frame and confirm capture."
+            "Start the camera, then place one face-up card in view."
         ),
-        "guided_front": "1 / 2  Register card",
+        "guided_front": "Show a face-up card",
         "guided_front_instructions": (
-            "Place one face-up card inside the central dashed guide and "
-            "remove your hands. Setup advances after stable recognition."
+            "Place one face-up card inside the central dashed guide and remove your hands."
         ),
-        "guided_back": "2 / 2  Register card back",
+        "guided_back": "Align the card back",
         "guided_back_instructions": (
-            "Align the face-down card with the fixed frame, then press Confirm card back "
-            "to capture the image inside it."
+            "Place the face-down card inside the fixed frame, check its position, then confirm."
         ),
         "guided_ready": "Registration complete",
         "guided_ready_instructions": (
             "Your card and back are registered. Automatic recognition has "
             "started. Reconnect the camera and register again if you move it."
         ),
-        "guided_index": (
-            "Preparing card images. Place one face-up card inside the central guide and wait."
-        ),
+        "guided_index": "Preparing card images…",
         "guided_size_pending": "Card size: waiting for registration",
         "guided_back_pending": ("Card back: waiting for registration (required)"),
         "guided_back_registered": "Card back: registered ({mode})",
@@ -263,28 +258,24 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "p2_advantage_short": "P2 Ahead",
     },
     Language.ZH_CN: {
+        "guided_auto_hint": "识别后将自动进入下一步",
+        "guided_start_hint": "启动摄像头后开始登记",
         "guided_step_card": "登记卡牌",
         "guided_step_back": "登记卡背",
         "guided_progress": "登记步骤：{current} / 2",
         "guided_back_confirm": "确认卡背",
         "guided_back_capture_error": ("获取失败。请确认完整卡牌位于框内，然后再次点击“确认卡背”。"),
-        "guided_wait_camera": "请启动摄像头，开始登记",
-        "guided_wait_camera_instructions": (
-            "摄像头启动后，先自动登记卡牌，再对齐固定框确认获取卡背。"
-        ),
-        "guided_front": "1 / 2　登记卡牌",
-        "guided_front_instructions": (
-            "请将一张正面卡牌放在中央虚线框内，并移开双手。稳定识别后将自动进入下一步。"
-        ),
-        "guided_back": "2 / 2　登记卡背",
-        "guided_back_instructions": (
-            "请将背面朝上的卡牌对齐固定框，然后点击“确认卡背”，获取框内图像。"
-        ),
+        "guided_wait_camera": "请启动摄像头",
+        "guided_wait_camera_instructions": ("启动摄像头后，请放置一张正面卡牌。"),
+        "guided_front": "请展示卡牌正面",
+        "guided_front_instructions": ("请将一张正面卡牌放在中央虚线框内，并移开双手。"),
+        "guided_back": "请将卡背对齐固定框",
+        "guided_back_instructions": ("请将背面朝上的卡牌放入中央固定框，确认位置后获取图像。"),
         "guided_ready": "登记完成",
         "guided_ready_instructions": (
             "已登记卡牌和卡背，自动识别已启动。如移动摄像头，请重新连接并登记。"
         ),
-        "guided_index": ("正在准备卡牌图像。请将正面卡牌放在中央框内并等待。"),
+        "guided_index": "正在准备卡牌图像…",
         "guided_size_pending": "卡牌尺寸：等待登记",
         "guided_back_pending": "卡背：等待登记（必需）",
         "guided_back_registered": "卡背：已登记（{mode}）",

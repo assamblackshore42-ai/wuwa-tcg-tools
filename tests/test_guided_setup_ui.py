@@ -89,6 +89,46 @@ def test_step_guide_tracks_completion_language_and_camera_restart(window, scene)
     assert window._image_area.currentWidget() is window._setup_panel
 
 
+@pytest.mark.parametrize("language", list(Language))
+def test_guide_text_and_confirmation_remain_visible_in_each_language(
+    qtbot, window, scene, language
+):
+    window.set_language(language)
+    window.show()
+    front, back, result = scene
+    window._index_ready = True
+    for now in (0.0, 1.0, 1.7):
+        feed(window, front, now, result)
+        qtbot.wait(1)
+        _assert_guide_fits(window)
+    assert window._setup_hint.isHidden()
+    feed(window, back, 2, EMPTY)
+    with patch.object(window._setup, "capture_back", side_effect=ValueError("test failure")):
+        window._confirm_back_button.click()
+    qtbot.wait(1)
+    assert not window._setup_hint.isHidden()
+    _assert_guide_fits(window)
+    assert window._confirm_back_button.isEnabled()
+
+
+def _assert_guide_fits(window):
+    for widget in (
+        window._setup_steps,
+        window._setup_title,
+        window._setup_instruction,
+        window._setup_hint,
+        window._confirm_back_button,
+    ):
+        if widget.isHidden():
+            continue
+        assert window._setup_panel.rect().contains(widget.geometry())
+        if widget.hasHeightForWidth():
+            assert widget.height() >= widget.heightForWidth(widget.width())
+    # Technical capture details no longer compete with the main instruction.
+    assert window._size_status.isHidden()
+    assert window._back_status.isHidden()
+
+
 def test_front_is_automatic_but_back_requires_confirmation(window, scene):
     front, back, result = scene
     assert not window.findChildren(QDialog)
@@ -103,7 +143,7 @@ def test_front_is_automatic_but_back_requires_confirmation(window, scene):
     assert window._video._setup_active
     assert window._video.card_zones_visible
     assert window._card_zones_action.isChecked()
-    assert "準備" in window._setup_instruction.text()
+    assert "準備" in window._setup_hint.text()
     assert not feed(window, front, 1, result).called
     window._index_ready = True
     for now in (2.0, 2.7):
@@ -146,7 +186,7 @@ def test_capture_failure_keeps_frame_and_confirmation_available_for_retry(window
     assert window._setup.stage == SetupStage.BACK
     assert window._back_pattern is None
     assert window._confirm_back_button.isEnabled()
-    assert "取得できません" in window._setup_instruction.text()
+    assert "取得できません" in window._setup_hint.text()
     assert window._video._analysis_region == region
     window._confirm_back_button.click()
     assert window._setup.stage == SetupStage.READY
@@ -232,11 +272,11 @@ def test_language_change_preserves_registration_progress(window, scene):
     front_step(window, scene)
     window.set_language(Language.EN)
     assert window._setup.stage == SetupStage.BACK
-    assert window._setup_title.text() == "2 / 2  Register card back"
+    assert window._setup_title.text() == "Align the card back"
     assert "required" in window._back_status.text()
     window.set_language(Language.ZH_CN)
     assert window._setup.stage == SetupStage.BACK
-    assert "2 / 2" in window._setup_title.text()
+    assert "2 / 2" in window._setup_steps.accessibleName()
 
 
 @pytest.mark.parametrize("patterned", [False, True])

@@ -69,6 +69,7 @@ from .match_theme import (
     NEUTRAL,
     OPPONENT,
     PLAYER,
+    REGISTRATION_GUIDE_STYLE,
     TURN,
     USED,
     apply_match_palette,
@@ -995,6 +996,7 @@ class RegistrationSteps(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._state: tuple[SetupStage | None, Language] | None = None
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(8)
@@ -1019,6 +1021,9 @@ class RegistrationSteps(QWidget):
             row.addWidget(label)
 
     def set_stage(self, stage: SetupStage | None, language: Language) -> None:
+        if self._state == (stage, language):
+            return
+        self._state = stage, language
         current = {None: -1, SetupStage.FRONT: 0, SetupStage.BACK: 1, SetupStage.READY: 2}[stage]
         names = (tr(language, "guided_step_card"), tr(language, "guided_step_back"))
         for index, (badge, label, name) in enumerate(
@@ -1230,38 +1235,45 @@ class MainWindow(QMainWindow):
         left_layout.addWidget(self._video, 1)
         self._setup_panel = QFrame()
         self._setup_panel.setObjectName("recognitionSetup")
-        self._setup_panel.setStyleSheet(
-            MATCH_CONTROLS_STYLE
-            + "QFrame#recognitionSetup { border: 1px solid #263448; border-radius: 10px; }"
-        )
+        self._setup_panel.setStyleSheet(MATCH_CONTROLS_STYLE + REGISTRATION_GUIDE_STYLE)
         setup = QVBoxLayout(self._setup_panel)
         setup.setContentsMargins(24, 24, 24, 24)
-        setup.setSpacing(14)
-        setup.addStretch()
+        setup.setSpacing(12)
         self._setup_steps = RegistrationSteps()
         setup.addWidget(self._setup_steps)
+        setup.addSpacing(12)
         self._setup_title = QLabel()
-        _apply_ui_font(self._setup_title, DEFAULT_UI_BASE_FONT_PT, UiFontRole.EMPHASIS)
+        self._setup_title.setObjectName("registrationTitle")
+        self._setup_title.setWordWrap(True)
+        _apply_ui_font(self._setup_title, 20, UiFontRole.BODY)
+        title_font = QFont(self._setup_title.font())
+        title_font.setBold(True)
+        self._setup_title.setFont(title_font)
         setup.addWidget(self._setup_title)
         self._setup_instruction = QLabel()
+        self._setup_instruction.setObjectName("registrationInstruction")
         self._setup_instruction.setWordWrap(True)
         _apply_ui_font(self._setup_instruction, DEFAULT_UI_BASE_FONT_PT, UiFontRole.BODY)
         setup.addWidget(self._setup_instruction)
-        self._size_status = QLabel()
+        self._setup_hint = QLabel()
+        self._setup_hint.setObjectName("registrationHint")
+        self._setup_hint.setWordWrap(True)
+        _apply_ui_font(self._setup_hint, DEFAULT_UI_BASE_FONT_PT, UiFontRole.LABEL)
+        setup.addWidget(self._setup_hint)
+        # Keep captured data available without competing with the next action.
+        self._size_status = QLabel(self._setup_panel)
         self._size_status.setWordWrap(True)
-        setup.addWidget(self._size_status)
-        back_row = QHBoxLayout()
-        back_row.addWidget(self._back_preview)
-        back_row.addWidget(self._back_status, 1)
-        setup.addLayout(back_row)
+        self._size_status.hide()
+        for detail in (self._back_preview, self._back_status):
+            detail.setParent(self._setup_panel)
+            detail.hide()
         self._confirm_back_button = QPushButton()
-        self._confirm_back_button.setMinimumHeight(38)
-        self._confirm_back_button.setStyleSheet(
-            "QPushButton:enabled { color: #46e8f6; border-color: #46e8f6; background: #102a35; }"
-        )
+        self._confirm_back_button.setObjectName("confirmCardBack")
+        self._confirm_back_button.setMinimumHeight(46)
+        _apply_ui_font(self._confirm_back_button, DEFAULT_UI_BASE_FONT_PT, UiFontRole.EMPHASIS)
         self._confirm_back_button.clicked.connect(self._confirm_setup_back)
-        setup.addWidget(self._confirm_back_button)
         setup.addStretch()
+        setup.addWidget(self._confirm_back_button)
         left_layout.addWidget(self._auto_status)
         left_layout.addWidget(self._status)
         left = QWidget()
@@ -1725,11 +1737,19 @@ class MainWindow(QMainWindow):
         key = "guided_wait_camera" if stage is None else "guided_" + stage.value
         self._setup_title.setText(tr(self._language, key))
         instruction = key + "_instructions"
-        if stage == SetupStage.FRONT and not self._index_ready:
-            instruction = "guided_index"
-        if stage == SetupStage.BACK and self._back_capture_error:
-            instruction = "guided_back_capture_error"
         self._setup_instruction.setText(tr(self._language, instruction))
+        hint_key = "guided_start_hint" if stage is None else "guided_auto_hint"
+        if stage == SetupStage.FRONT and not self._index_ready:
+            hint_key = "guided_index"
+        capture_error = stage == SetupStage.BACK and self._back_capture_error
+        if capture_error:
+            hint_key = "guided_back_capture_error"
+        self._setup_hint.setText(("" if capture_error else "●  ") + tr(self._language, hint_key))
+        self._setup_hint.setVisible(stage in (None, SetupStage.FRONT) or capture_error)
+        if self._setup_hint.property("error") != capture_error:
+            self._setup_hint.setProperty("error", capture_error)
+            self._setup_hint.style().unpolish(self._setup_hint)
+            self._setup_hint.style().polish(self._setup_hint)
         self._confirm_back_button.setText(tr(self._language, "guided_back_confirm"))
         self._confirm_back_button.setVisible(stage == SetupStage.BACK)
         region = self._setup.back_capture_region if self._setup is not None else None
