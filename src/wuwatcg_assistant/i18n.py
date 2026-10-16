@@ -13,9 +13,13 @@ class Language(StrEnum):
 TRANSLATIONS: dict[Language, dict[str, str]] = {
     Language.JA: {
         "back_register": "裏面を登録…",
+        "back_rotation": "回転:",
+        "back_capture": "この枠で取得",
         "back_clear": "裏面を解除",
         "back_unset": "裏面パターン未登録（任意）",
-        "back_select": "裏向きのカード全体を、余白を少なくしてドラッグしてください。再押下で中止。",
+        "back_select": (
+            "クリック・ドラッグで固定枠を移動し、回転を合わせて取得してください。赤枠は画面外です。"
+        ),
         "back_invalid": "校正サイズに近い裏面全体と、模様が見える範囲を選び直してください。",
         "back_registered": "裏面登録済み。プレビューを確認し、表返しの検出を試せます。",
         "auto_calibrate": "このカードのサイズを設定",
@@ -104,10 +108,13 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
     },
     Language.EN: {
         "back_register": "Register card back…",
+        "back_rotation": "Rotation:",
+        "back_capture": "Capture this frame",
         "back_clear": "Clear card back",
         "back_unset": "No card back registered (optional)",
         "back_select": (
-            "Drag around one complete card back with little margin. Press again to cancel."
+            "Click or drag to move the fixed frame, adjust rotation, then capture. "
+            "Red means outside."
         ),
         "back_invalid": "Select a complete, patterned card back close to the calibrated size.",
         "back_registered": (
@@ -193,9 +200,11 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
     },
     Language.ZH_CN: {
         "back_register": "登记卡背…",
+        "back_rotation": "旋转：",
+        "back_capture": "按此框获取",
         "back_clear": "清除卡背",
         "back_unset": "未登记卡背图案（可选）",
-        "back_select": "请拖动框选一张完整卡背，尽量减少留白。再次点击可取消。",
+        "back_select": "点击或拖动以移动固定框，调整旋转后获取。红框表示超出画面。",
         "back_invalid": "请重新框选接近校准尺寸、图案清晰的完整卡背。",
         "back_registered": "卡背已登记。请确认预览，然后测试将卡牌翻至正面。",
         "auto_calibrate": "设置此卡牌尺寸",

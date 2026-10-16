@@ -213,6 +213,8 @@ def register_test_back(window):
     assert window._auto_mode.currentIndex() == 0
     assert not window._auto_mode.isEnabled()
     window._recognize_region(POLYGON)
+    assert window._back_pattern is None
+    window._capture_back_button.click()
 
 
 def test_back_capture_stores_preview_and_preserves_pattern_on_mode_change(calibrated_window):
@@ -240,6 +242,8 @@ def test_invalid_back_capture_keeps_previous_pattern_and_can_be_cancelled(calibr
     pattern = window._back_pattern
     window._back_button.click()
     window._recognize_region(((1.0, 1.0), (8.0, 1.0), (8.0, 8.0), (1.0, 8.0)))
+    assert not window._capture_back_button.isEnabled()
+    window._capture_back_pattern()
     assert window._back_status_key == "back_invalid"
     assert window._back_pattern is pattern
     window._back_button.click()
@@ -259,3 +263,23 @@ def test_back_pattern_can_be_cleared_and_is_reset_on_camera_stop(calibrated_wind
     assert window._back_pattern is None
     assert not window._back_button.isEnabled()
     assert not window._clear_back_button.isEnabled()
+
+
+def test_back_rotation_control_preserves_size_and_normalizes_the_capture(calibrated_window):
+    from wuwatcg_assistant.recognition import polygon_dimensions
+
+    window = calibrated_window
+    window._latest_frame[:] = np.random.default_rng(2).integers(
+        40, 240, window._latest_frame.shape, dtype=np.uint8
+    )
+    window._back_button.click()
+    window._video.set_capture_center((110, 105))
+    initial = window._video.capture_region
+    window._back_angle.setValue(27)
+    region = window._video.capture_region
+    assert initial != region
+    assert polygon_dimensions(region) == pytest.approx((60, 90))
+    window._capture_back_button.click()
+    assert window._back_sample_region == region
+    assert window._back_pattern.image.shape == (90, 60, 3)
+    assert window._video.capture_region is None

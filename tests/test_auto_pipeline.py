@@ -122,6 +122,7 @@ def test_registered_back_is_ignored_until_real_card_is_revealed_in_place(qtbot) 
     window._recognize_region(
         ((250.0, 100.0), (400.0, 100.0), (400.0, float(100 + height)), (250.0, float(100 + height)))
     )
+    window._capture_back_button.click()
     assert window._back_pattern is not None
     window._auto_mode.setCurrentIndex(2)
     with (

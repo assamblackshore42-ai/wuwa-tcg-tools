@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QColorDialog,
     QComboBox,
+    QDoubleSpinBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -58,7 +59,7 @@ from PySide6.QtWidgets import (
 
 from .automatic import CardCalibration, MotionDetector
 from .camera import CameraController
-from .card_back import CardBackPattern
+from .card_back import CardBackPattern, extract_fixed_card, fixed_card_polygon
 from .catalog import CardCatalog
 from .i18n import Language, tr
 from .match_theme import (
@@ -85,6 +86,7 @@ from .recognition import (
 class VideoWidget(QWidget):
     source_clicked = Signal(float, float)
     source_region_selected = Signal(object)
+    capture_region_changed = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -101,6 +103,49 @@ class VideoWidget(QWidget):
         self._drag_position: QPointF | None = None
         self._recognition_outline_color = QColor("#5ce1e6")
         self._language = Language.JA
+        self._capture_size: tuple[float, float] | None = None
+        self._capture_center: Point = (0.0, 0.0)
+        self._capture_angle = 0.0
+
+    def set_capture_size(self, size: tuple[float, float] | None) -> None:
+        if size is not None:
+            if self._polygon is not None:
+                self._capture_center = (
+                    sum(p[0] for p in self._polygon) / 4,
+                    sum(p[1] for p in self._polygon) / 4,
+                )
+            elif self._source_size is not None:
+                self._capture_center = (self._source_size[0] / 2, self._source_size[1] / 2)
+            self.set_selection(None)
+        self._capture_size = size
+        self._drag_origin = None
+        self._drag_position = None
+        self.capture_region_changed.emit()
+        self.update()
+
+    def set_capture_center(self, center: Point) -> None:
+        self._capture_center = center
+        self.capture_region_changed.emit()
+        self.update()
+
+    def set_capture_angle(self, angle: float) -> None:
+        self._capture_angle = angle
+        self.capture_region_changed.emit()
+        self.update()
+
+    @property
+    def capture_region(self) -> Polygon | None:
+        if self._capture_size is None:
+            return None
+        return fixed_card_polygon(self._capture_center, self._capture_size, self._capture_angle)
+
+    @property
+    def capture_region_valid(self) -> bool:
+        region = self.capture_region
+        if region is None or self._source_size is None:
+            return False
+        width, height = self._source_size
+        return all(0 <= x <= width and 0 <= y <= height for x, y in region)
 
     def set_frame(self, frame: Image) -> None:
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
@@ -165,6 +210,12 @@ class VideoWidget(QWidget):
 
     @override
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        if self._capture_size is not None and event.button() == Qt.MouseButton.LeftButton:
+            point = self.map_to_source(event.position())
+            if point is not None:
+                self.set_capture_center(point)
+            event.accept()
+            return
         if (
             event.button() == Qt.MouseButton.LeftButton
             and self.map_to_source(event.position()) is not None
@@ -176,6 +227,13 @@ class VideoWidget(QWidget):
 
     @override
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._capture_size is not None:
+            if event.buttons() & Qt.MouseButton.LeftButton:
+                point = self.map_to_source(self._clamp_to_video(event.position()))
+                if point is not None:
+                    self.set_capture_center(point)
+            event.accept()
+            return
         if self._drag_origin is not None:
             self._drag_position = self._clamp_to_video(event.position())
             self.update()
@@ -183,6 +241,13 @@ class VideoWidget(QWidget):
 
     @override
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._capture_size is not None:
+            if event.button() == Qt.MouseButton.LeftButton:
+                point = self.map_to_source(self._clamp_to_video(event.position()))
+                if point is not None:
+                    self.set_capture_center(point)
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton and self._drag_origin is not None:
             end = self._clamp_to_video(event.position())
             distance = math.hypot(end.x() - self._drag_origin.x(), end.y() - self._drag_origin.y())
@@ -215,6 +280,10 @@ class VideoWidget(QWidget):
 
         target = self._target_rect()
         painter.drawPixmap(target, self._pixmap, QRectF(self._pixmap.rect()))
+        region = self.capture_region
+        if region is not None:
+            color = QColor("#ffd166" if self.capture_region_valid else "#ff5263")
+            self._draw_source_polygon(painter, target, region, QPen(color, 3))
         for region in self._motion_regions:
             self._draw_source_polygon(
                 painter, target, region, QPen(QColor("#ff9f43"), 2, Qt.PenStyle.DashLine)
@@ -953,6 +1022,18 @@ class MainWindow(QMainWindow):
         self._back_button.setCheckable(True)
         self._back_button.setEnabled(False)
         self._back_button.toggled.connect(self._toggle_back_capture)
+        self._back_rotation_label = QLabel()
+        self._back_angle = QDoubleSpinBox()
+        self._back_angle.setRange(-180, 180)
+        self._back_angle.setDecimals(1)
+        self._back_angle.setSingleStep(1)
+        self._back_angle.setSuffix("°")
+        self._back_angle.valueChanged.connect(self._video.set_capture_angle)
+        self._capture_back_button = QPushButton()
+        self._capture_back_button.clicked.connect(self._capture_back_pattern)
+        self._video.capture_region_changed.connect(self._update_back_capture_button)
+        for widget in (self._back_rotation_label, self._back_angle, self._capture_back_button):
+            widget.hide()
         self._clear_back_button = QPushButton()
         self._clear_back_button.setEnabled(False)
         self._clear_back_button.clicked.connect(self._clear_back_pattern)
@@ -1053,6 +1134,9 @@ class MainWindow(QMainWindow):
         left_layout.addLayout(automatic_controls)
         back_controls = QHBoxLayout()
         back_controls.addWidget(self._back_button)
+        back_controls.addWidget(self._back_rotation_label)
+        back_controls.addWidget(self._back_angle)
+        back_controls.addWidget(self._capture_back_button)
         back_controls.addWidget(self._clear_back_button)
         back_controls.addWidget(self._back_preview)
         back_controls.addWidget(self._back_status, 1)
@@ -1114,6 +1198,9 @@ class MainWindow(QMainWindow):
         self._candidate_label.setText(tr(language, "recognition_candidates"))
         self._calibrate_button.setText(tr(language, "auto_calibrate"))
         self._back_button.setText(tr(language, "back_register"))
+        self._back_rotation_label.setText(tr(language, "back_rotation"))
+        self._back_angle.setAccessibleName(tr(language, "back_rotation"))
+        self._capture_back_button.setText(tr(language, "back_capture"))
         self._clear_back_button.setText(tr(language, "back_clear"))
         self._set_back_status(self._back_status_key)
         self._baseline_button.setText(tr(language, "auto_baseline"))
@@ -1472,14 +1559,19 @@ class MainWindow(QMainWindow):
 
     def _recognize_at(self, x: float, y: float) -> None:
         if self._back_button.isChecked():
-            self._set_back_status("back_select")
+            self._video.set_capture_center((x, y))
             return
         click = (x, y)
         self._submit_recognition(click, None)
 
     def _recognize_region(self, region: Polygon) -> None:
         if self._back_button.isChecked():
-            self._capture_back_pattern(region)
+            self._video.set_capture_center(
+                (
+                    sum(point[0] for point in region) / 4,
+                    sum(point[1] for point in region) / 4,
+                )
+            )
             return
         center = (
             sum(point[0] for point in region) / 4,
@@ -1493,6 +1585,16 @@ class MainWindow(QMainWindow):
 
     def _toggle_back_capture(self, checked: bool) -> None:
         self._auto_mode.setEnabled(not checked and self._calibration is not None)
+        for widget in (self._back_rotation_label, self._back_angle, self._capture_back_button):
+            widget.setVisible(checked)
+        if checked and self._calibration is not None:
+            if self._latest_frame is not None:
+                self._video.set_frame(self._latest_frame)
+            self._back_angle.setValue(0)
+            self._video.set_capture_angle(0)
+            self._video.set_capture_size(self._calibration.card_size)
+        else:
+            self._video.set_capture_size(None)
         if checked:
             self._auto_mode.setCurrentIndex(0)
             self._cancel_auto_requests()
@@ -1512,31 +1614,25 @@ class MainWindow(QMainWindow):
         if reset:
             self._reset_auto_baseline()
 
-    def _capture_back_pattern(self, region: Polygon) -> None:
+    def _update_back_capture_button(self) -> None:
+        self._capture_back_button.setEnabled(self._video.capture_region_valid)
+
+    def _capture_back_pattern(self) -> None:
         if self._latest_frame is None or self._calibration is None:
             self._set_back_status("back_invalid")
             return
-        height, width = self._latest_frame.shape[:2]
-        left = max(0, math.floor(min(p[0] for p in region)))
-        top = max(0, math.floor(min(p[1] for p in region)))
-        right = min(width, math.ceil(max(p[0] for p in region)))
-        bottom = min(height, math.ceil(max(p[1] for p in region)))
-        if right <= left or bottom <= top:
+        region = self._video.capture_region
+        if not self._back_button.isChecked() or region is None:
             self._set_back_status("back_invalid")
             return
-        sample = self._latest_frame[top:bottom, left:right].copy()
         try:
+            sample = extract_fixed_card(self._latest_frame, region, self._calibration.card_size)
             pattern = CardBackPattern(sample, self._calibration.card_size)
         except ValueError:
             self._set_back_status("back_invalid")
             return
         self._back_pattern = pattern
-        self._back_sample_region = (
-            (float(left), float(top)),
-            (float(right), float(top)),
-            (float(right), float(bottom)),
-            (float(left), float(bottom)),
-        )
+        self._back_sample_region = region
         rgb = cv2.cvtColor(sample, cv2.COLOR_BGR2RGB)
         h, w = rgb.shape[:2]
         image = QImage(rgb.data, w, h, w * 3, QImage.Format.Format_RGB888)

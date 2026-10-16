@@ -9,7 +9,11 @@ from PySide6.QtWidgets import QApplication, QDialog, QLabel, QSizePolicy, QSplit
 
 from wuwatcg_assistant.catalog import Card, CardCatalog
 from wuwatcg_assistant.i18n import Language, tr
-from wuwatcg_assistant.recognition import RecognitionCandidate, RecognitionResult
+from wuwatcg_assistant.recognition import (
+    RecognitionCandidate,
+    RecognitionResult,
+    polygon_dimensions,
+)
 from wuwatcg_assistant.ui import (
     DEFAULT_UI_BASE_FONT_PT,
     UI_FONT_SCALE,
@@ -45,6 +49,32 @@ def test_video_widget_maps_drag_rectangle_to_source(qtbot: object) -> None:
     region = widget.rectangle_to_source(QPointF(600, 500), QPointF(200, 200))
 
     assert region == ((320.0, 200.0), (960.0, 200.0), (960.0, 680.0), (320.0, 680.0))
+
+
+def test_fixed_capture_drag_only_moves_the_calibrated_rotated_rectangle(qtbot):
+    import numpy as np
+
+    widget = VideoWidget()
+    qtbot.addWidget(widget)
+    widget.resize(800, 600)
+    widget.set_frame(np.zeros((720, 1280, 3), dtype=np.uint8))
+    widget.set_capture_size((100, 150))
+    widget.set_capture_angle(37)
+    widget.show()
+    clicked = QSignalSpy(widget.source_clicked)
+    selected = QSignalSpy(widget.source_region_selected)
+    QTest.mousePress(widget, Qt.MouseButton.LeftButton, pos=QPoint(300, 250))
+    QTest.mouseMove(widget, QPoint(500, 350))
+    QTest.mouseRelease(widget, Qt.MouseButton.LeftButton, pos=QPoint(500, 350))
+    assert polygon_dimensions(widget.capture_region) == pytest.approx((100, 150))
+    assert np.mean(widget.capture_region, axis=0) == pytest.approx((800, 440))
+    assert widget.capture_region_valid
+    assert clicked.count() == selected.count() == 0
+    widget.set_capture_center((2, 2))
+    assert not widget.capture_region_valid
+    widget.set_capture_size(None)
+    QTest.mouseClick(widget, Qt.MouseButton.LeftButton, pos=QPoint(400, 300))
+    assert clicked.count() == 1
 
 
 def test_video_widget_recognition_outline_color_can_be_changed(qtbot: object) -> None:
