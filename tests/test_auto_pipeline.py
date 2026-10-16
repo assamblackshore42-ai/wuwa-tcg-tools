@@ -92,3 +92,57 @@ def test_changed_region_recognizes_new_card_and_ignores_unchanged_neighbor(qtbot
         qtbot.waitUntil(lambda: window._auto_status_key == "auto_confirmed", timeout=10_000)
     assert window._candidates[0].card.code == second.code
     window.close()
+
+
+def test_registered_back_is_ignored_until_real_card_is_revealed_in_place(qtbot) -> None:
+    assets = Path(__file__).resolve().parents[1] / "assets" / "cards"
+    card = CardCatalog.load(assets).by_code("BP01-050")
+    engine = RecognitionEngine(CardCatalog((card,)))
+    engine.build_index()
+    image = decode_image(card.variants[0].image_path)
+    height = round(image.shape[0] * 150 / image.shape[1])
+    face_up = np.full((480, 640, 3), 30, dtype=np.uint8)
+    face_up[100 : 100 + height, 250:400] = cv2.resize(image, (150, height))
+    manual = engine.recognize(face_up, (325.0, 150.0))
+    assert manual.is_confident
+    face_down = face_up.copy()
+    face_down[100 : 100 + height, 250:400] = np.random.default_rng(3).integers(
+        45, 230, (height, 150, 3), dtype=np.uint8
+    )
+    window = MainWindow(engine.catalog, build_index=False)
+    qtbot.addWidget(window)
+    window._engine = engine
+    window._index_ready = True
+    window._latest_frame = face_up
+    window._manual_frame_size = (640, 480)
+    window._on_recognition_completed(window._request_id, manual)
+    window._calibrate_card()
+    window._latest_frame = face_down
+    window._back_button.click()
+    window._recognize_region(
+        ((250.0, 100.0), (400.0, 100.0), (400.0, float(100 + height)), (250.0, float(100 + height)))
+    )
+    assert window._back_pattern is not None
+    window._auto_mode.setCurrentIndex(2)
+    with (
+        patch("wuwatcg_assistant.ui.time.monotonic", return_value=10) as clock,
+        patch.object(window, "_display_recognition", wraps=window._display_recognition) as display,
+    ):
+        window._on_frame(face_down)
+        clock.return_value = 10.3
+        window._on_frame(face_down)
+        assert window._auto_job is None
+        display.assert_not_called()
+        clock.return_value = 11
+        window._on_frame(face_up)
+        clock.return_value = 11.3
+        window._on_frame(face_up)
+        qtbot.waitUntil(lambda: window._auto_job is None, timeout=10_000)
+        assert window._auto_previous.card.code == card.code
+        display.assert_not_called()
+        clock.return_value = 11.6
+        window._on_frame(face_up)
+        qtbot.waitUntil(lambda: window._auto_status_key == "auto_confirmed", timeout=10_000)
+        display.assert_called_once()
+    assert window._candidates[0].card.code == card.code
+    window.close()
