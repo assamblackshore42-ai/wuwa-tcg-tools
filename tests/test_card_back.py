@@ -3,7 +3,8 @@ import numpy as np
 import pytest
 
 from wuwatcg_assistant.automatic import CardCalibration, MotionDetector
-from wuwatcg_assistant.card_back import CardBackPattern
+from wuwatcg_assistant.card_back import CardBackPattern, extract_fixed_card, fixed_card_polygon
+from wuwatcg_assistant.recognition import polygon_dimensions
 
 
 def back_image(seed=4):
@@ -94,3 +95,24 @@ def test_registered_back_already_on_board_can_reveal_only_inside_its_border():
     result = detector.update(revealed, 1.3)
     assert result.regions == (polygon,)
     assert detector.update(revealed, 1.6).regions == ()
+
+
+@pytest.mark.parametrize("angle", [0, 27, 90, 180, -45])
+def test_fixed_rectangle_keeps_calibrated_size_when_rotated(angle):
+    polygon = fixed_card_polygon((200, 150), (100, 150), angle)
+    assert polygon_dimensions(polygon) == pytest.approx((100, 150))
+    assert np.mean(polygon, axis=0) == pytest.approx((200, 150))
+
+
+def test_rotated_capture_is_rectified_without_background_margins():
+    sample = back_image()
+    frame = np.full((300, 400, 3), 30, dtype=np.uint8)
+    frame[75:225, 150:250] = sample
+    matrix = cv2.getRotationMatrix2D((200, 150), -27, 1)
+    rotated = cv2.warpAffine(frame, matrix, (400, 300), borderValue=(30, 30, 30))
+    polygon = fixed_card_polygon((200, 150), (100, 150), 27)
+    capture = extract_fixed_card(rotated, polygon, (100, 150))
+    assert capture.shape == sample.shape
+    assert np.mean(np.abs(capture[6:-6, 6:-6].astype(float) - sample[6:-6, 6:-6])) < 5
+    with pytest.raises(ValueError):
+        extract_fixed_card(frame, fixed_card_polygon((5, 5), (100, 150), 0), (100, 150))

@@ -2,10 +2,44 @@
 
 from __future__ import annotations
 
+import math
+
 import cv2
 import numpy as np
 
-from .recognition import Image, Polygon, polygon_dimensions
+from .recognition import Image, Point, Polygon, polygon_dimensions
+
+
+def fixed_card_polygon(center: Point, card_size: tuple[float, float], angle: float) -> Polygon:
+    """Place the calibrated portrait rectangle without allowing resizing."""
+    width, height = card_size
+    radians = math.radians(angle)
+    cosine, sine = math.cos(radians), math.sin(radians)
+    corners = (
+        (-width / 2, -height / 2),
+        (width / 2, -height / 2),
+        (width / 2, height / 2),
+        (-width / 2, height / 2),
+    )
+    return tuple(
+        (center[0] + x * cosine - y * sine, center[1] + x * sine + y * cosine) for x, y in corners
+    )  # type: ignore[return-value]
+
+
+def extract_fixed_card(frame: Image, polygon: Polygon, card_size: tuple[float, float]) -> Image:
+    height, width = frame.shape[:2]
+    if any(not (0 <= x <= width and 0 <= y <= height) for x, y in polygon):
+        raise ValueError("The complete card rectangle must be inside the frame")
+    output_width, output_height = (round(side) for side in card_size)
+    if min(output_width, output_height) < 16:
+        raise ValueError("The card is too small")
+    source = np.asarray(polygon, dtype=np.float32)
+    target = np.asarray(
+        ((0, 0), (output_width, 0), (output_width, output_height), (0, output_height)),
+        dtype=np.float32,
+    )
+    matrix = cv2.getPerspectiveTransform(source, target)
+    return cv2.warpPerspective(frame, matrix, (output_width, output_height))
 
 
 class CardBackPattern:
