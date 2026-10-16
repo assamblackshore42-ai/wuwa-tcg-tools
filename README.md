@@ -23,6 +23,9 @@ DesktopとWebは[共有React UI](packages/match-ui/README.md)を利用します�
 - 戦況(優勢)管理
 - アクションフェーズ管理(チャージ/切り替え/レベルアップ)
 
+ライフ・戦況・ターン操作はMatch Managerと同じ濃紺のカードとアクセント色を使います。
+Qt版のテーマは `src/wuwatcg_assistant/match_theme.py` にまとめ、
+`packages/match-ui/src/` の共有React UIに配色・角丸・使用済み表示を合わせています。
 
 ## ライセンス
 

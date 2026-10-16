@@ -220,7 +220,7 @@ def test_battle_status_contents_are_centered_in_card(qtbot: object) -> None:
 
     assert layout.itemAt(0).spacerItem() is not None
     assert layout.itemAt(layout.count() - 1).spacerItem() is not None
-    for index in (1, 2, 3):
+    for index in (1, 2, 3, 4):
         assert layout.itemAt(index).alignment() & Qt.AlignmentFlag.AlignCenter
 
 
@@ -230,7 +230,7 @@ def test_turn_actions_toggle_and_reset_without_button_text(qtbot: object) -> Non
     assert panel.used_actions == frozenset()
     assert all(button.text() == "" for button in panel._action_buttons.values())
     assert panel._reset_button.text() == ""
-    assert all(not button.icon().isNull() for button in panel._action_buttons.values())
+    assert all(not icon.pixmap().isNull() for icon in panel._action_icons.values())
 
     panel._action_buttons["level_up"].click()
     panel._action_buttons["charge"].click()
@@ -256,6 +256,31 @@ def test_advantage_toggle_is_colored_and_not_reset_with_turn_actions(qtbot: obje
     panel._reset_button.click()
     assert panel.used_actions == frozenset()
     assert battle_status.is_disadvantaged is True
+
+
+def test_turn_action_status_follows_toggle_language_change_and_reset(qtbot: object) -> None:
+    panel = TurnStatePanel()
+    button = panel._action_buttons["level_up"]
+    status = panel._action_status["level_up"]
+
+    assert status.text() == "未使用"
+    button.click()
+    assert status.text() == "使用済み"
+
+    panel.set_language(Language.EN)
+    assert panel.used_actions == frozenset({"level_up"})
+    assert status.text() == "Used"
+    assert button.toolTip() == "Mark Level Up as unused"
+
+    panel.reset_actions()
+    assert status.text() == "Unused"
+    assert button.toolTip() == "Mark Level Up as used"
+
+    panel.set_language(Language.ZH_CN)
+    button.click()
+    assert status.text() == "已使用"
+    button.click()
+    assert status.text() == "未使用"
 
 
 def test_recognition_candidates_use_compact_selector_without_confidence(qtbot: object) -> None:

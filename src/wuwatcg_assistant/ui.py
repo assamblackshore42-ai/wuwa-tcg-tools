@@ -53,6 +53,16 @@ from PySide6.QtWidgets import (
 from .camera import CameraController
 from .catalog import CardCatalog
 from .i18n import Language, tr
+from .match_theme import (
+    MATCH_CONTROLS_STYLE,
+    NEUTRAL,
+    OPPONENT,
+    PLAYER,
+    TURN,
+    USED,
+    apply_match_palette,
+    section_kicker,
+)
 from .recognition import (
     Image,
     Point,
@@ -321,25 +331,26 @@ class LifeCounter(QWidget):
         super().__init__()
         self._language = Language.JA
 
+        self.setStyleSheet(MATCH_CONTROLS_STYLE)
         self._card = QFrame()
         self._card.setObjectName("lifeCounterCard")
-        self._card.setStyleSheet(
-            "QFrame#lifeCounterCard {"
-            " background-color: palette(base);"
-            " border: 1px solid palette(mid);"
-            " border-radius: 10px;"
-            "}"
-        )
         card_layout = QVBoxLayout(self._card)
+        card_layout.setContentsMargins(22, 18, 22, 18)
+        card_layout.setSpacing(12)
 
         header = QHBoxLayout()
 
         self._title = QLabel()
-        header.addWidget(self._title)
+        heading = QVBoxLayout()
+        heading.setSpacing(3)
+        heading.addWidget(section_kicker("LIFE POINT", PLAYER))
+        heading.addWidget(self._title)
+        header.addLayout(heading)
         header.addStretch()
 
         self._close_button = QPushButton()
-        self._close_button.setIcon(_lucide_icon("x", QColor("#657687")))
+        self._close_button.setIcon(_lucide_icon("x", QColor(NEUTRAL)))
+        self._close_button.setProperty("iconOnly", True)
         self._close_button.setIconSize(QSize(18, 18))
         self._close_button.setFixedSize(28, 28)
         self._close_button.setFlat(True)
@@ -347,30 +358,32 @@ class LifeCounter(QWidget):
         header.addWidget(self._close_button)
 
         self._value = QSpinBox()
+        self._value.setObjectName("lifeValue")
         self._value.setRange(0, 999)
         self._value.setValue(self.INITIAL_LIFE)
         self._value.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._value.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-        self._value.setFont(QFont(self.font().family(), 38, QFont.Weight.Bold))
+        self._value.setFont(QFont("Bahnschrift", 38, QFont.Weight.Bold))
+        self._value.setMinimumWidth(90)
 
         self._decrease_button = QPushButton()
-        self._decrease_button.setIcon(_lucide_icon("chevron-left", QColor("#657687")))
-        self._decrease_button.setIconSize(QSize(30, 30))
+        self._decrease_button.setProperty("lifeStep", True)
+        self._decrease_button.setIcon(_lucide_icon("minus", QColor(PLAYER)))
+        self._decrease_button.setIconSize(QSize(24, 24))
         self._decrease_button.setFixedSize(52, 52)
         self._decrease_button.clicked.connect(lambda: self.adjust(-1))
 
         self._increase_button = QPushButton()
-        self._increase_button.setIcon(_lucide_icon("chevron-right", QColor("#657687")))
-        self._increase_button.setIconSize(QSize(30, 30))
+        self._increase_button.setProperty("lifeStep", True)
+        self._increase_button.setIcon(_lucide_icon("plus", QColor(PLAYER)))
+        self._increase_button.setIconSize(QSize(24, 24))
         self._increase_button.setFixedSize(52, 52)
         self._increase_button.clicked.connect(lambda: self.adjust(1))
 
         counter_row = QHBoxLayout()
-        counter_row.addStretch()
         counter_row.addWidget(self._decrease_button)
         counter_row.addWidget(self._value, 1)
         counter_row.addWidget(self._increase_button)
-        counter_row.addStretch()
 
         self._reset_button = QPushButton()
         self._reset_button.clicked.connect(self.reset)
@@ -416,7 +429,9 @@ class LifeCounter(QWidget):
         self._close_button.setAccessibleName(tr(language, "hide_life"))
         self._value.setAccessibleName(tr(language, "life_title"))
         self._decrease_button.setToolTip(tr(language, "decrease_life"))
+        self._decrease_button.setAccessibleName(tr(language, "decrease_life"))
         self._increase_button.setToolTip(tr(language, "increase_life"))
+        self._increase_button.setAccessibleName(tr(language, "increase_life"))
         self._reset_button.setText(tr(language, "reset"))
         self._show_button.setText(tr(language, "show_life"))
 
@@ -426,6 +441,8 @@ class LifeCounter(QWidget):
 
 
 _LUCIDE_ELEMENTS = {
+    "minus": '<path d="M5 12h14"/>',
+    "plus": '<path d="M12 5v14"/><path d="M5 12h14"/>',
     "arrow-left-right": (
         '<path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>'
     ),
@@ -495,49 +512,49 @@ class TurnStatePanel(QWidget):
         self._action_buttons: dict[str, QPushButton] = {}
         self._action_translation_keys: dict[str, str] = {}
         self._action_labels: list[QLabel] = []
+        self._action_icons: dict[str, QLabel] = {}
+        self._action_status: dict[str, QLabel] = {}
 
+        self.setStyleSheet(MATCH_CONTROLS_STYLE)
         card = QFrame()
         card.setObjectName("turnStateCard")
-        card.setStyleSheet(
-            "QFrame#turnStateCard { background-color: palette(base);"
-            " border: 1px solid palette(mid); border-radius: 10px; }"
-            "QPushButton[action='true'] { background-color: #26313d; border: 2px solid #536273;"
-            " border-radius: 12px; padding: 7px; }"
-            "QPushButton[action='true']:hover { background-color: #334252; border-color: #7b8da0; }"
-            "QPushButton[action='true']:checked { background-color: #177e73;"
-            " border-color: #5ce1cf; }"
-            "QPushButton[action='true']:checked:hover { background-color: #1b8f82; }"
-            "QPushButton#turnReset { background: transparent; border: 1px solid palette(mid);"
-            " border-radius: 15px; padding: 3px; }"
-            "QPushButton#turnReset:hover { background-color: palette(midlight); }"
-        )
         card_layout = QVBoxLayout(card)
-        card_layout.setSpacing(9)
+        card_layout.setContentsMargins(22, 18, 22, 18)
+        card_layout.setSpacing(18)
 
         header = QHBoxLayout()
         self._title = QLabel()
-        header.addWidget(self._title)
+        heading = QVBoxLayout()
+        heading.setSpacing(3)
+        heading.addWidget(section_kicker("TURN MANAGEMENT", TURN))
+        heading.addWidget(self._title)
+        header.addLayout(heading)
         header.addStretch()
         self._reset_button = QPushButton()
         self._reset_button.setObjectName("turnReset")
-        self._reset_button.setIcon(_lucide_icon("refresh-ccw", QColor("#657687")))
-        self._reset_button.setIconSize(QSize(21, 21))
-        self._reset_button.setFixedSize(31, 31)
+        self._reset_button.setProperty("iconOnly", True)
+        self._reset_button.setIcon(_lucide_icon("refresh-ccw", QColor(NEUTRAL)))
+        self._reset_button.setIconSize(QSize(18, 18))
+        self._reset_button.setFixedSize(34, 34)
         self._reset_button.clicked.connect(self.reset_actions)
         header.addWidget(self._reset_button)
         card_layout.addLayout(header)
 
         actions = QHBoxLayout()
-        actions.setSpacing(8)
+        actions.setSpacing(10)
         for key, translation_key, icon_name in self.ACTIONS:
-            column = QVBoxLayout()
-            column.setSpacing(4)
             button = QPushButton()
             button.setProperty("action", True)
             button.setCheckable(True)
-            button.setIcon(_lucide_icon(icon_name))
-            button.setIconSize(QSize(34, 34))
-            button.setMinimumHeight(56)
+            button.setMinimumHeight(112)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            column = QVBoxLayout(button)
+            column.setContentsMargins(8, 12, 8, 12)
+            column.setSpacing(5)
+            icon = QLabel()
+            icon.setFixedSize(38, 38)
+            icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._action_icons[key] = icon
             button.toggled.connect(
                 lambda checked, target=button, icon=icon_name, action_key=key: self._update_action(
                     target, icon, action_key, checked
@@ -548,9 +565,18 @@ class TurnStatePanel(QWidget):
             label = QLabel()
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self._action_labels.append(label)
-            column.addWidget(button)
+            status = QLabel()
+            status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            status.setFont(QFont(self.font().family(), 8))
+            self._action_status[key] = status
+            # Let the entire tile, including its labels, respond as one button.
+            for child in (icon, label, status):
+                child.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            column.addWidget(icon, 0, Qt.AlignmentFlag.AlignCenter)
             column.addWidget(label)
-            actions.addLayout(column, 1)
+            column.addWidget(status)
+            actions.addWidget(button, 1)
+            self._update_action(button, icon_name, key, False)
         card_layout.addLayout(actions)
 
         layout = QVBoxLayout(self)
@@ -584,13 +610,22 @@ class TurnStatePanel(QWidget):
             label.setText(action_label)
             button = self._action_buttons[key]
             button.setAccessibleName(action_label)
-            tooltip_key = "mark_unused" if button.isChecked() else "mark_used"
-            button.setToolTip(tr(language, tooltip_key, action=action_label))
+            self._update_action(button, _icon_name, key, button.isChecked())
 
     def _update_action(
         self, button: QPushButton, icon_name: str, action_key: str, checked: bool
     ) -> None:
-        button.setIcon(_lucide_icon("check" if checked else icon_name))
+        color = USED if checked else TURN
+        icon = self._action_icons[action_key]
+        icon.setPixmap(
+            _lucide_icon("check" if checked else icon_name, QColor(color)).pixmap(22, 22)
+        )
+        icon.setStyleSheet(
+            f"background: {'#1b4848' if checked else '#25253e'}; border-radius: 11px;"
+        )
+        status = self._action_status[action_key]
+        status.setText(tr(self._language, "action_used" if checked else "action_unused"))
+        status.setStyleSheet(f"color: {USED if checked else NEUTRAL};")
         label = tr(self._language, self._action_translation_keys[action_key])
         tooltip_key = "mark_unused" if checked else "mark_used"
         button.setToolTip(tr(self._language, tooltip_key, action=label))
@@ -602,19 +637,17 @@ class BattleStatusCard(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self._language = Language.JA
+        self.setStyleSheet(MATCH_CONTROLS_STYLE)
         self._card = QFrame()
         self._card.setObjectName("battleStatusCard")
-        self._card.setStyleSheet(
-            "QFrame#battleStatusCard { background-color: palette(base);"
-            " border: 1px solid palette(mid); border-radius: 10px; }"
-            "QPushButton#advantageToggle { border: 2px solid #ffcc58; border-radius: 12px;"
-            " background-color: #654b14; padding: 8px; }"
-            "QPushButton#advantageToggle[disadvantaged='true'] { border-color: #80b7ff;"
-            " background-color: #183d68; }"
-        )
 
         card_layout = QVBoxLayout(self._card)
+        card_layout.setContentsMargins(18, 18, 18, 18)
+        card_layout.setSpacing(8)
         card_layout.addStretch()
+        card_layout.addWidget(
+            section_kicker("BATTLE STATUS", NEUTRAL), 0, Qt.AlignmentFlag.AlignCenter
+        )
         self._title = QLabel()
         self._title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._title.setWordWrap(True)
@@ -630,7 +663,6 @@ class BattleStatusCard(QWidget):
 
         self._advantage_label = QLabel()
         self._advantage_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._advantage_label.setWordWrap(True)
         card_layout.addWidget(self._advantage_label, 0, Qt.AlignmentFlag.AlignCenter)
         card_layout.addStretch()
 
@@ -659,15 +691,15 @@ class BattleStatusCard(QWidget):
         button = self._advantage_button
         button.setProperty("disadvantaged", disadvantaged)
         if disadvantaged:
-            button.setIcon(_lucide_icon("trending-down", QColor("#4f9cff")))
+            button.setIcon(_lucide_icon("trending-down", QColor(OPPONENT)))
             button.setToolTip(tr(self._language, "disadvantage_tip"))
             self._advantage_label.setText(tr(self._language, "disadvantage"))
-            self._advantage_label.setStyleSheet("color: #4f9cff;")
+            self._advantage_label.setStyleSheet(f"color: {OPPONENT};")
         else:
-            button.setIcon(_lucide_icon("trending-up", QColor("#e4a91a")))
+            button.setIcon(_lucide_icon("trending-up", QColor(PLAYER)))
             button.setToolTip(tr(self._language, "advantage_tip"))
             self._advantage_label.setText(tr(self._language, "advantage"))
-            self._advantage_label.setStyleSheet("color: #b98000;")
+            self._advantage_label.setStyleSheet(f"color: {PLAYER};")
         button.style().unpolish(button)
         button.style().polish(button)
 
@@ -736,6 +768,7 @@ class MainWindow(QMainWindow):
         build_index: bool = True,
     ) -> None:
         super().__init__()
+        apply_match_palette(self)
         self._language = Language.JA
         self._status_key = "preparing_images"
         self._status_values: dict[str, Any] = {}
@@ -844,6 +877,7 @@ class MainWindow(QMainWindow):
         candidate_layout.addWidget(self._candidate_selector, 1)
         right_layout.addLayout(candidate_layout)
         player_state_layout = QHBoxLayout()
+        player_state_layout.setContentsMargins(0, 0, 0, 0)
         player_state_layout.setSpacing(8)
         player_state_layout.addWidget(self._life_counter, 5)
         player_state_layout.addWidget(self._battle_status, 3)
