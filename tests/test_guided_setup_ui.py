@@ -114,6 +114,7 @@ def test_guide_text_and_confirmation_remain_visible_in_each_language(
 ):
     window.set_language(language)
     window.show()
+    window.resize(1280, 720)
     front, back, result = scene
     window._index_ready = True
     for now in (0.0, 1.0, 1.7):

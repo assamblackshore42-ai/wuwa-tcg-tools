@@ -17,6 +17,7 @@ from PySide6.QtCore import (
     Qt,
     QThread,
     QThreadPool,
+    QTimer,
     Signal,
 )
 from PySide6.QtGui import (
@@ -48,6 +49,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSpinBox,
     QSplitter,
@@ -570,7 +572,9 @@ class LifeCounter(QWidget):
         )
         self._card_layout.setSpacing(6 if compact else 12)
         self._card.updateGeometry()
-        self.layout().invalidate()
+        outer_layout = self.layout()
+        assert outer_layout is not None
+        outer_layout.invalidate()
 
     @property
     def counter_visible(self) -> bool:
@@ -888,7 +892,9 @@ class BattleStatusCard(QWidget):
             QBoxLayout.Direction.LeftToRight if compact else QBoxLayout.Direction.TopToBottom
         )
         self._card.updateGeometry()
-        self.layout().invalidate()
+        outer_layout = self.layout()
+        assert outer_layout is not None
+        outer_layout.invalidate()
 
     def set_base_font_size(self, base_size: float) -> None:
         _apply_ui_font(self._title, base_size, UiFontRole.SECTION_TITLE)
@@ -1166,6 +1172,10 @@ class MainWindow(QMainWindow):
         self._life_counter = LifeCounter()
         self._battle_status = BattleStatusCard()
         self._turn_state = TurnStatePanel()
+        self._match_layout_mode = "compact"
+        self._match_layout_timer = QTimer(self)
+        self._match_layout_timer.setSingleShot(True)
+        self._match_layout_timer.timeout.connect(self._update_match_layout)
 
         self._build_layout()
         self._camera.frame_ready.connect(self._on_frame)
@@ -1205,6 +1215,12 @@ class MainWindow(QMainWindow):
 
     @override
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if watched is self._match_pane and event.type() in (
+            QEvent.Type.Resize,
+            QEvent.Type.LayoutRequest,
+            QEvent.Type.Show,
+        ):
+            self._match_layout_timer.start(0)
         # Handle the same keys regardless of which match control has focus,
         # including the spin box, whose arrow keys otherwise move its cursor.
         if (
@@ -1287,9 +1303,11 @@ class MainWindow(QMainWindow):
         left.setLayout(left_layout)
 
         right_layout = QVBoxLayout()
+        self._match_pane_layout = right_layout
         self._image_area = QStackedWidget()
         self._image_area.addWidget(self._card_image)
         self._image_area.addWidget(self._setup_panel)
+        self._image_area.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         right_layout.addWidget(self._image_area, 1)
         candidate_layout = QHBoxLayout()
         self._candidate_label = QLabel()
@@ -1297,17 +1315,34 @@ class MainWindow(QMainWindow):
         candidate_layout.addWidget(self._candidate_selector, 1)
         right_layout.addLayout(candidate_layout)
         player_state_layout = QVBoxLayout()
+        self._player_state_layout = player_state_layout
         player_state_layout.setContentsMargins(0, 0, 0, 0)
         player_state_layout.setSpacing(8)
         player_state_layout.addWidget(self._life_counter)
         player_state_layout.addWidget(self._battle_status)
         self._player_state_row = QWidget()
         self._player_state_row.setLayout(player_state_layout)
-        right_layout.addWidget(self._player_state_row)
-        right_layout.addWidget(self._turn_state)
+        self._match_controls = QWidget()
+        match_controls_layout = QVBoxLayout(self._match_controls)
+        match_controls_layout.setContentsMargins(0, 0, 0, 0)
+        match_controls_layout.addWidget(self._player_state_row)
+        match_controls_layout.addWidget(self._turn_state)
+        self._match_controls_scroll = QScrollArea()
+        self._match_controls_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._match_controls_scroll.setWidgetResizable(True)
+        self._match_controls_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self._match_controls_scroll.setWidget(self._match_controls)
+        right_layout.addWidget(self._match_controls_scroll)
         right = QWidget()
         right.setLayout(right_layout)
-        right.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        right.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
+        self._match_pane = right
+        self._player_state_row.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        # Start small so the initial minimum size does not prevent HD windows.
+        self._life_counter.set_compact(True)
+        self._battle_status.set_compact(True)
 
         self._splitter = QSplitter()
         self._splitter.addWidget(left)
@@ -1318,6 +1353,73 @@ class MainWindow(QMainWindow):
         self._splitter.setStretchFactor(1, 1)
         self._splitter.setSizes([900, 380])
         self.setCentralWidget(self._splitter)
+
+    def _measure_match_controls(self) -> None:
+        # Measure using the current translation and font, independent of the active mode.
+        self._life_counter.set_compact(False)
+        self._battle_status.set_compact(False)
+        self._normal_life_size = self._life_counter._card.sizeHint()
+        self._normal_battle_size = self._battle_status.sizeHint()
+        compact = self._match_layout_mode == "compact"
+        self._life_counter.set_compact(compact)
+        self._battle_status.set_compact(compact)
+        self._match_layout_timer.start(0)
+
+    def _update_match_layout(self) -> None:
+        layout = self._match_pane_layout
+        margins = layout.contentsMargins()
+        height = self._match_pane.height() - margins.top() - margins.bottom()
+        width = self._match_pane.width() - margins.left() - margins.right()
+        overhead = max(
+            self._candidate_label.sizeHint().height(), self._candidate_selector.sizeHint().height()
+        )
+        overhead += self._turn_state.sizeHint().height() + 3 * layout.spacing()
+        budget = height * 0.55 - overhead
+        life = (
+            self._normal_life_size
+            if self._life_counter.counter_visible
+            else self._life_counter._show_button.sizeHint()
+        )
+        battle = self._normal_battle_size
+        gap = self._player_state_layout.spacing()
+        # Require extra room before expanding, but shrink as soon as space runs out.
+        vertical_margin = 0 if self._match_layout_mode == "vertical" else 24
+        horizontal_margin = 0 if self._match_layout_mode == "horizontal" else 24
+        if life.height() + battle.height() + gap + vertical_margin <= budget:
+            mode = "vertical"
+        elif (
+            max(life.height(), battle.height()) + horizontal_margin <= budget
+            and life.width() + battle.width() + gap + horizontal_margin <= width
+        ):
+            mode = "horizontal"
+        else:
+            mode = "compact"
+        if mode != self._match_layout_mode:
+            self._match_layout_mode = mode
+            self._life_counter.set_compact(mode == "compact")
+            self._battle_status.set_compact(mode == "compact")
+            self._player_state_layout.setDirection(
+                QBoxLayout.Direction.LeftToRight
+                if mode == "horizontal"
+                else QBoxLayout.Direction.TopToBottom
+            )
+        # Very short windows scroll the controls instead of squeezing the card image away.
+        candidate_height = max(
+            self._candidate_label.sizeHint().height(), self._candidate_selector.sizeHint().height()
+        )
+        controls_budget = max(0, int(height * 0.55) - candidate_height - 2 * layout.spacing())
+        life_height = self._life_counter.sizeHint().height()
+        battle_height = self._battle_status.sizeHint().height()
+        state_height = (
+            max(life_height, battle_height)
+            if mode == "horizontal"
+            else life_height + battle_height + gap
+        )
+        controls_height = min(
+            state_height + self._turn_state.sizeHint().height() + layout.spacing(), controls_budget
+        )
+        if self._match_controls_scroll.height() != controls_height:
+            self._match_controls_scroll.setFixedHeight(controls_height)
 
     def _choose_recognition_outline_color(self) -> None:
         color = QColorDialog.getColor(
@@ -1356,6 +1458,7 @@ class MainWindow(QMainWindow):
         self._life_counter.set_language(language)
         self._turn_state.set_language(language)
         self._battle_status.set_language(language)
+        self._measure_match_controls()
         if not self._candidates:
             self._candidate_selector.blockSignals(True)
             self._candidate_selector.clear()

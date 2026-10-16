@@ -251,6 +251,64 @@ def test_player_state_row_places_battle_status_below_life(qtbot: object) -> None
     window.close()
 
 
+@pytest.mark.parametrize("language", list(Language))
+def test_match_layout_adapts_to_window_and_splitter_without_losing_state(qtbot, language):
+    window = MainWindow(CardCatalog(cards=()), build_index=False)
+    qtbot.addWidget(window)
+    window.set_language(language)
+    window._life_counter.adjust(-5)
+    window._battle_status.set_status(BattleStatus.PLAYER_TWO_ADVANTAGE)
+    window._turn_state._action_buttons["charge"].click()
+    window.show()
+    for width, height, pane_width, mode in (
+        (1280, 720, 400, "compact"),
+        (1920, 1080, 850, "horizontal"),
+        (1920, 1080, 400, "compact"),
+        (2560, 1440, 600, "vertical"),
+        (1280, 720, 400, "compact"),
+    ):
+        window.resize(width, height)
+        window._splitter.setSizes([width - pane_width, pane_width])
+        qtbot.waitUntil(lambda expected=mode: window._match_layout_mode == expected)
+        qtbot.wait(20)
+        available = window._match_pane.height() - 18
+        assert window._image_area.height() >= available * 0.45
+        # The window manager may cap large windows at the monitor's work area.
+        assert window.height() <= height
+        assert window._life_counter.life == 15
+        assert window._battle_status.status == BattleStatus.PLAYER_TWO_ADVANTAGE
+        assert window._turn_state.used_actions == frozenset({"charge"})
+        assert window._match_controls_scroll.horizontalScrollBar().maximum() == 0
+        if mode != "compact":
+            assert window._match_controls_scroll.verticalScrollBar().maximum() == 0
+        if mode == "horizontal":
+            assert window._battle_status.x() > window._life_counter.geometry().right()
+        else:
+            assert window._battle_status.y() > window._life_counter.geometry().bottom()
+    window.close()
+
+
+def test_match_layout_has_hysteresis_when_height_crosses_the_boundary(qtbot):
+    window = MainWindow(CardCatalog(cards=()), build_index=False)
+    qtbot.addWidget(window)
+    window.show()
+    window.resize(1280, 1500)
+    window._splitter.setSizes([880, 400])
+    qtbot.waitUntil(lambda: window._match_layout_mode == "vertical")
+    for height in range(1490, 900, -10):
+        window.resize(1280, height)
+        qtbot.wait(5)
+        if window._match_layout_mode == "compact":
+            break
+    assert window._match_layout_mode == "compact"
+    window.resize(1280, height + 10)
+    qtbot.wait(20)
+    assert window._match_layout_mode == "compact"
+    window.resize(1280, height + 100)
+    qtbot.waitUntil(lambda: window._match_layout_mode == "vertical")
+    window.close()
+
+
 def test_compact_controls_preserve_values_and_restore_height(qtbot):
     counter = LifeCounter()
     battle = BattleStatusCard()
@@ -300,7 +358,9 @@ def test_battle_status_starts_even_and_selects_exactly_one_state(qtbot: object) 
     assert battle_status.status == BattleStatus.EVEN
     assert battle_status._status_group.checkedButton().text() == "互角"
     assert [button.text() for button in battle_status._status_buttons.values()] == [
-        "優勢", "互角", "劣勢"
+        "優勢",
+        "互角",
+        "劣勢",
     ]
 
     for status in (
