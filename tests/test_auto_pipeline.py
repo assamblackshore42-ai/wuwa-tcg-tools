@@ -6,7 +6,12 @@ import numpy as np
 import pytest
 
 from wuwatcg_assistant.automatic import CardCalibration, MotionDetector
-from wuwatcg_assistant.card_back import CardBackMode, fixed_card_polygon
+from wuwatcg_assistant.card_back import (
+    CardBackMode,
+    CardBackPattern,
+    extract_fixed_card,
+    fixed_card_polygon,
+)
 from wuwatcg_assistant.catalog import CardCatalog
 from wuwatcg_assistant.recognition import RecognitionEngine, decode_image
 from wuwatcg_assistant.ui import MainWindow
@@ -182,11 +187,16 @@ def test_registered_back_is_ignored_until_real_card_is_revealed_in_place(qtbot, 
         )
     )
     window._latest_frame = face_down
-    window._back_button.click()
-    dialog = window._setup_dialog
-    dialog._mode.setCurrentIndex(1 if back_mode == CardBackMode.SOLID else 0)
-    dialog._video.set_capture_center((325.0, 100 + height / 2))
-    dialog._confirm.click()
+    region = (
+        (250.0, 100.0),
+        (400.0, 100.0),
+        (400.0, float(100 + height)),
+        (250.0, float(100 + height)),
+    )
+    sample = extract_fixed_card(face_down, region, window._calibration.card_size)
+    window._register_card_back(
+        CardBackPattern(sample, window._calibration.card_size, back_mode), region
+    )
     assert window._back_pattern is not None
     assert window._back_pattern.mode == back_mode
     window._auto_mode.setCurrentIndex(2)

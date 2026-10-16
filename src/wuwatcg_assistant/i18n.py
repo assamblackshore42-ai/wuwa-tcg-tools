@@ -12,33 +12,33 @@ class Language(StrEnum):
 
 TRANSLATIONS: dict[Language, dict[str, str]] = {
     Language.JA: {
-        "setup_title": "認識の準備",
-        "setup_retake": "映像を撮り直す",
-        "setup_cancel": "キャンセル",
-        "size_title": "カードサイズを指定",
-        "size_apply": "このサイズを使う",
-        "size_unset": "未設定。カメラを開始して、カード1枚の範囲を指定してください。",
-        "size_instructions": (
-            "カードを縦または横向きに置き、静止画像内で1枚の全体をドラッグで囲んでください。\n"
-            "画像を更新するには「映像を撮り直す」を押してください。"
+        "guided_wait_camera": "カメラを開始して登録を進めます",
+        "guided_wait_camera_instructions": ("カメラ起動後、カードと裏面を順番に自動登録します。"),
+        "guided_front": "1 / 2　カードの登録",
+        "guided_front_instructions": (
+            "中央の点線枠内に、表向きのカードを1枚置いて手を離して"
+            "ください。静止したカードを確認すると自動で次へ進みます。"
         ),
-        "size_select": "カードの四隅に合わせて範囲を指定してください。",
-        "size_invalid": "カード1枚の全体を、十分な大きさで指定してください。",
+        "guided_back": "2 / 2　裏面の登録",
+        "guided_back_instructions": (
+            "同じ場所でカードを裏返し、手を離してください。模様あり・"
+            "無地を自動判定します。登録できるまでこの手順で待機します。"
+        ),
+        "guided_ready": "登録完了",
+        "guided_ready_instructions": (
+            "カードと裏面を登録し、自動認識を開始しました。カメ"
+            "ラを動かした場合は再接続して登録し直してください。"
+        ),
+        "guided_index": (
+            "カード画像を準備しています。表向きのカードを中央の枠内に置いてお待ちください。"
+        ),
+        "guided_size_pending": "カードサイズ：登録待ち",
+        "guided_back_pending": "裏面：登録待ち（必須）",
+        "guided_back_registered": "裏面：登録済み（{mode}）",
+        "guided_required": ("カード・裏面の登録が完了すると、自動認識を開始します。"),
         "size_selected": "設定サイズ：短辺 {short:.0f} × 長辺 {long:.0f} px",
-        "back_dialog_instructions": (
-            "静止画像のカードに固定枠を合わせ、裏面の種類と回転を指定して取得してください。\n"
-            "「映像を撮り直す」で画像を更新できます。キャンセルでは現在の登録を保ちます。"
-        ),
-        "back_mode": "裏面の種類",
         "back_patterned": "模様あり",
         "back_solid": "無地",
-        "back_mode_help": (
-            "無地は色・均一さ・カードサイズ・四辺の輪郭が一致した場合だけ裏面と判定します。"
-            "種類の変更は次の取得時に反映されます。"
-        ),
-        "back_solid_invalid": (
-            "校正サイズの無地の裏面全体を選び、強い反射や模様を避けて取得してください。"
-        ),
         "card_zones": "カードゾーンを表示",
         "zone_concerto": "協奏エリア",
         "zone_character_deck": "キャラデッキ",
@@ -47,24 +47,12 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "zone_back": "バックエリア",
         "zone_trash": "トラッシュ",
         "zone_action_deck": "アクションデッキ",
-        "back_register": "2. 裏面を登録…",
-        "back_rotation": "回転:",
-        "back_capture": "この枠で取得",
-        "back_clear": "裏面を解除",
-        "back_unset": "裏面パターン未登録（任意）",
-        "back_select": (
-            "クリック・ドラッグで固定枠を移動し、回転を合わせて取得してください。赤枠は画面外です。"
-        ),
-        "back_invalid": "校正サイズに近い裏面全体と、模様が見える範囲を選び直してください。",
+        "back_unset": "裏面：登録待ち（必須）",
         "back_registered": "裏面登録済み。プレビューを確認し、表返しの検出を試せます。",
-        "auto_calibrate": "1. カードサイズを指定…",
         "auto_baseline": "背景を取り直す",
         "auto_manual": "手動認識",
         "auto_test": "差分テスト（照合なし）",
         "auto_recognize": "自動認識",
-        "auto_setup": (
-            "カードサイズを指定すると、差分テスト・自動認識を使用できます。裏面登録は任意です。"
-        ),
         "auto_ready": (
             "サイズ {short:.0f} × {long:.0f} px。置く場所を静止させてからカードを置いてください。"
         ),
@@ -81,9 +69,6 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         ),
         "auto_recalibrate": (
             "解像度または盤面の大幅な変化を検出しました。サイズを再設定してください。"
-        ),
-        "auto_bad_calibration": (
-            "カード全体の四隅が映像内に入るようにして、もう一度認識してください。"
         ),
         "window_title": "鳴潮：対決 カードアシスタント",
         "settings": "設定",
@@ -144,34 +129,37 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "p2_advantage_short": "P2 優勢",
     },
     Language.EN: {
-        "setup_title": "Recognition setup",
-        "setup_retake": "Retake image",
-        "setup_cancel": "Cancel",
-        "size_title": "Set card size",
-        "size_apply": "Use this size",
-        "size_unset": ("Not set. Start the camera, then select one complete card."),
-        "size_instructions": (
-            "Place one upright or sideways card and drag around its full "
-            "outline in this still image. Use Retake image to update the photo."
+        "guided_wait_camera": "Start the camera to register your card",
+        "guided_wait_camera_instructions": (
+            "The card and its back will be registered automatically in order."
         ),
-        "size_select": ("Drag a rectangle aligned with all four corners of one card."),
-        "size_invalid": "Select one complete card at a usable size.",
+        "guided_front": "1 / 2  Register card",
+        "guided_front_instructions": (
+            "Place one face-up card inside the central dashed guide and "
+            "remove your hands. Setup advances after stable recognition."
+        ),
+        "guided_back": "2 / 2  Register card back",
+        "guided_back_instructions": (
+            "Turn the same card face down in the same place and remove your hands. "
+            "Patterned or solid color is detected automatically. This step is required."
+        ),
+        "guided_ready": "Registration complete",
+        "guided_ready_instructions": (
+            "Your card and back are registered. Automatic recognition has "
+            "started. Reconnect the camera and register again if you move it."
+        ),
+        "guided_index": (
+            "Preparing card images. Place one face-up card inside the central guide and wait."
+        ),
+        "guided_size_pending": "Card size: waiting for registration",
+        "guided_back_pending": ("Card back: waiting for registration (required)"),
+        "guided_back_registered": "Card back: registered ({mode})",
+        "guided_required": (
+            "Automatic recognition starts after both the card and its back are registered."
+        ),
         "size_selected": ("Card size: short edge {short:.0f} × long edge {long:.0f} px"),
-        "back_dialog_instructions": (
-            "Select the back type and align the fixed frame in this still image, then "
-            "capture. Retake to update the photo. Cancel keeps your current registration."
-        ),
-        "back_mode": "Card back type",
         "back_patterned": "Patterned",
         "back_solid": "Solid color",
-        "back_mode_help": (
-            "Solid mode requires matching color, uniformity, card size "
-            "and all four edges. Type changes apply on the next capture."
-        ),
-        "back_solid_invalid": (
-            "Capture a complete, uniformly colored back at "
-            "the calibrated size, without artwork or strong glare."
-        ),
         "card_zones": "Show card zones",
         "zone_concerto": "Concerto Area",
         "zone_character_deck": "Character Deck",
@@ -180,28 +168,14 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "zone_back": "Back Area",
         "zone_trash": "Trash",
         "zone_action_deck": "Action Deck",
-        "back_register": "2. Register card back…",
-        "back_rotation": "Rotation:",
-        "back_capture": "Capture this frame",
-        "back_clear": "Clear card back",
-        "back_unset": "No card back registered (optional)",
-        "back_select": (
-            "Click or drag to move the fixed frame, adjust rotation, then capture. "
-            "Red means outside."
-        ),
-        "back_invalid": "Select a complete, patterned card back close to the calibrated size.",
+        "back_unset": "Card back: waiting for registration (required)",
         "back_registered": (
             "Card back registered. Check the preview, then test turning a card face up."
         ),
-        "auto_calibrate": "1. Set card size…",
         "auto_baseline": "Reset background",
         "auto_manual": "Manual recognition",
         "auto_test": "Difference test (no matching)",
         "auto_recognize": "Automatic recognition",
-        "auto_setup": (
-            "Set the card size to enable difference testing and automatic recognition. "
-            "Card back registration is optional."
-        ),
         "auto_ready": (
             "Size {short:.0f} × {long:.0f} px. Let the card area settle, then place a card."
         ),
@@ -217,7 +191,6 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "auto_multiple": "Found {count} cards. Select one from the candidates.",
         "auto_uncertain": "Card uncertain. Remove glare or obstruction, then place it again.",
         "auto_recalibrate": "Resolution or a large scene change detected. Calibrate again.",
-        "auto_bad_calibration": "Recognize again with all four card corners inside the view.",
         "window_title": "Wuthering Waves: Versus Card Assistant",
         "settings": "Settings",
         "recognition_outline_color": "Recognition outline color…",
@@ -275,30 +248,29 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "p2_advantage_short": "P2 Ahead",
     },
     Language.ZH_CN: {
-        "setup_title": "识别准备",
-        "setup_retake": "重新拍摄",
-        "setup_cancel": "取消",
-        "size_title": "设置卡牌尺寸",
-        "size_apply": "使用此尺寸",
-        "size_unset": "尚未设置。请启动摄像头，然后框选一张完整卡牌。",
-        "size_instructions": (
-            "竖直或横向放置一张卡牌，在此静止图像中拖动框选完整卡牌。如图像已过时，请重新拍摄。"
+        "guided_wait_camera": "请启动摄像头，开始登记",
+        "guided_wait_camera_instructions": ("摄像头启动后，将依次自动登记卡牌和卡背。"),
+        "guided_front": "1 / 2　登记卡牌",
+        "guided_front_instructions": (
+            "请将一张正面卡牌放在中央虚线框内，并移开双手。稳定识别后将自动进入下一步。"
         ),
-        "size_select": "请拖动框选，与卡牌四角对齐。",
-        "size_invalid": "请以足够的大小框选一张完整卡牌。",
+        "guided_back": "2 / 2　登记卡背",
+        "guided_back_instructions": (
+            "请在同一位置将卡牌翻至背面并移开双手。系统会自"
+            "动判断图案或纯色。此步骤为必需，成功后才会继续。"
+        ),
+        "guided_ready": "登记完成",
+        "guided_ready_instructions": (
+            "已登记卡牌和卡背，自动识别已启动。如移动摄像头，请重新连接并登记。"
+        ),
+        "guided_index": ("正在准备卡牌图像。请将正面卡牌放在中央框内并等待。"),
+        "guided_size_pending": "卡牌尺寸：等待登记",
+        "guided_back_pending": "卡背：等待登记（必需）",
+        "guided_back_registered": "卡背：已登记（{mode}）",
+        "guided_required": "卡牌和卡背全部登记完成后，将自动启动识别。",
         "size_selected": "卡牌尺寸：短边 {short:.0f} × 长边 {long:.0f} px",
-        "back_dialog_instructions": (
-            "在此静止图像中选择卡背类型，调整固定框后获取。"
-            "如图像已过时，请重新拍摄。取消会保留当前登记。"
-        ),
-        "back_mode": "卡背类型",
         "back_patterned": "有图案",
         "back_solid": "纯色",
-        "back_mode_help": (
-            "纯色模式仅在颜色、均匀度、卡牌尺寸及四边轮廓均"
-            "匹配时判定为卡背。类型更改将在下次获取时生效。"
-        ),
-        "back_solid_invalid": ("请选择接近校准尺寸的完整纯色卡背，避免图案或强烈反光。"),
         "card_zones": "显示卡牌区域",
         "zone_concerto": "协奏区",
         "zone_character_deck": "角色牌组",
@@ -307,20 +279,12 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "zone_back": "后场区",
         "zone_trash": "弃牌区",
         "zone_action_deck": "行动牌组",
-        "back_register": "2. 登记卡背…",
-        "back_rotation": "旋转：",
-        "back_capture": "按此框获取",
-        "back_clear": "清除卡背",
-        "back_unset": "未登记卡背图案（可选）",
-        "back_select": "点击或拖动以移动固定框，调整旋转后获取。红框表示超出画面。",
-        "back_invalid": "请重新框选接近校准尺寸、图案清晰的完整卡背。",
+        "back_unset": "卡背：等待登记（必需）",
         "back_registered": "卡背已登记。请确认预览，然后测试将卡牌翻至正面。",
-        "auto_calibrate": "1. 设置卡牌尺寸…",
         "auto_baseline": "重新获取背景",
         "auto_manual": "手动识别",
         "auto_test": "差分测试（不匹配）",
         "auto_recognize": "自动识别",
-        "auto_setup": "设置卡牌尺寸后即可使用差分测试和自动识别。卡背登记为可选。",
         "auto_ready": "尺寸 {short:.0f} × {long:.0f} px。等待放置区域静止后放置卡牌。",
         "auto_moving": "检测到移动，正在分别确认候选区域周围是否静止…",
         "auto_settling": "正在确认候选区域周围静止…",
@@ -332,7 +296,6 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "auto_multiple": "检测到{count}张卡牌。请从候选项中选择。",
         "auto_uncertain": "无法确认卡牌。请消除反光或遮挡后重新放置。",
         "auto_recalibrate": "检测到分辨率或场景大幅变化。请重新设置尺寸。",
-        "auto_bad_calibration": "请确保卡牌四角均在画面内，然后重新识别。",
         "window_title": "鸣潮：对决 卡牌助手",
         "settings": "设置",
         "recognition_outline_color": "识别框颜色…",

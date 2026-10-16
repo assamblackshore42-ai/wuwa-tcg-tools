@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 import pytest
 
+from wuwatcg_assistant.automatic import CardCalibration
 from wuwatcg_assistant.catalog import Card, CardCatalog
 from wuwatcg_assistant.i18n import Language
 from wuwatcg_assistant.recognition import RecognitionCandidate, RecognitionResult
@@ -32,10 +33,7 @@ def calibrated_window(qtbot):
     window._index_ready = True
     window._on_frame(np.zeros((480, 640, 3), dtype=np.uint8))
     window._on_recognition_completed(window._request_id, CONFIDENT)
-    window._calibrate_button.click()
-    dialog = window._setup_dialog
-    dialog._video.source_region_selected.emit(POLYGON)
-    dialog._confirm.click()
+    window._apply_calibration(CardCalibration.from_polygon(POLYGON, (640, 480)))
     yield window
     window.close()
 
@@ -219,10 +217,10 @@ def test_camera_stop_and_resolution_change_invalidate_calibration(calibrated_win
     window._on_frame(np.zeros((600, 800, 3), dtype=np.uint8))
     assert window._calibration is None
     assert not window._auto_mode.isEnabled()
-    assert window._auto_status_key == "auto_recalibrate"
+    assert window._auto_status_key == "guided_required"
     window._stop_camera()
     assert window._latest_frame is None
-    assert not window._calibrate_button.isEnabled()
+    assert not window._auto_mode.isEnabled()
 
 
 def test_language_change_preserves_mode_and_multiple_frames_need_same_card(calibrated_window):
@@ -239,140 +237,3 @@ def test_language_change_preserves_mode_and_multiple_frames_need_same_card(calib
                 window._request_id, RecognitionResult((candidate,), 10, True)
             )
     assert window._auto_status_key == "auto_uncertain"
-
-
-def register_test_back(window):
-    window._latest_frame[60:150, 80:140] = np.random.default_rng(8).integers(
-        40, 240, (90, 60, 3), dtype=np.uint8
-    )
-    window._back_button.click()
-    dialog = window._setup_dialog
-    assert window._auto_mode.currentIndex() == 0
-    assert dialog.isModal()
-    dialog._video.set_capture_center((110, 105))
-    assert window._back_pattern is None
-    dialog._confirm.click()
-
-
-def test_back_capture_stores_preview_and_preserves_pattern_on_mode_change(calibrated_window):
-    window = calibrated_window
-    with patch.object(window._thread_pool, "start") as start:
-        register_test_back(window)
-        start.assert_not_called()
-    assert window._back_pattern is not None
-    assert not window._back_preview.pixmap().isNull()
-    assert window._back_status_key == "back_registered"
-    assert window._auto_mode.currentIndex() == 1
-    assert window._auto_mode.isEnabled()
-    pattern = window._back_pattern
-    window._auto_mode.setCurrentIndex(2)
-    assert window._motion.back_pattern is pattern
-    window.set_language(Language.EN)
-    assert window._back_status_key == "back_registered"
-    window._motion.update(window._latest_frame, 0)
-    assert window._motion._back_regions == [POLYGON]
-
-
-def test_invalid_back_capture_keeps_previous_pattern_and_can_be_cancelled(calibrated_window):
-    window = calibrated_window
-    register_test_back(window)
-    pattern = window._back_pattern
-    window._back_button.click()
-    dialog = window._setup_dialog
-    dialog._video.set_capture_center((4, 4))
-    assert not dialog._confirm.isEnabled()
-    dialog._capture()
-    assert dialog._status_key == "back_invalid"
-    assert window._back_pattern is pattern
-    dialog.reject()
-    assert window._back_status_key == "back_registered"
-    assert window._auto_mode.isEnabled()
-
-
-def test_back_pattern_can_be_cleared_and_is_reset_on_camera_stop(calibrated_window):
-    window = calibrated_window
-    register_test_back(window)
-    window._back_button.click()
-    window._setup_dialog._clear.click()
-    assert window._back_pattern is None
-    assert window._motion.back_pattern is None
-    assert window._calibration is not None
-    register_test_back(window)
-    window._stop_camera()
-    assert window._back_pattern is None
-    assert not window._back_button.isEnabled()
-
-
-def test_back_rotation_control_preserves_size_and_normalizes_the_capture(calibrated_window):
-    from wuwatcg_assistant.recognition import polygon_dimensions
-
-    window = calibrated_window
-    window._latest_frame[:] = np.random.default_rng(2).integers(
-        40, 240, window._latest_frame.shape, dtype=np.uint8
-    )
-    window._back_button.click()
-    dialog = window._setup_dialog
-    dialog._video.set_capture_center((110, 105))
-    initial = dialog._video.capture_region
-    dialog._angle.setValue(27)
-    region = dialog._video.capture_region
-    assert initial != region
-    assert polygon_dimensions(region) == pytest.approx((60, 90))
-    dialog._confirm.click()
-    assert window._back_sample_region == region
-    assert window._back_pattern.image.shape == (90, 60, 3)
-    assert window._setup_dialog is None
-    assert window._video.capture_region is None
-
-
-def test_solid_registration_is_explicit_and_keeps_registered_mode_on_cancel(calibrated_window):
-    from wuwatcg_assistant.card_back import CardBackMode
-
-    window = calibrated_window
-    window._latest_frame[60:150, 80:140] = (150, 70, 45)
-    window._back_button.click()
-    dialog = window._setup_dialog
-    dialog._video.set_capture_center((110, 105))
-    assert dialog._mode.currentData() == CardBackMode.PATTERNED
-    dialog._confirm.click()
-    assert window._back_pattern is None
-    dialog._mode.setCurrentIndex(1)
-    assert window._back_pattern is None
-    window.set_language(Language.EN)
-    assert dialog._mode.currentText() == "Solid color"
-    assert dialog._mode.currentData() == CardBackMode.SOLID
-    dialog._confirm.click()
-    pattern = window._back_pattern
-    assert pattern.mode == CardBackMode.SOLID
-    assert window._back_status_key == "back_registered"
-    assert window._motion.back_pattern is pattern
-    window._auto_mode.setCurrentIndex(2)
-    assert window._motion.back_pattern is pattern
-    window._back_button.click()
-    dialog = window._setup_dialog
-    assert dialog._mode.currentData() == CardBackMode.SOLID
-    dialog._mode.setCurrentIndex(0)
-    dialog.reject()
-    assert window._back_pattern is pattern
-    assert window._auto_mode.currentIndex() == 2
-    window._back_button.click()
-    window._setup_dialog._clear.click()
-    assert window._back_pattern is None
-    assert window._motion.back_pattern is None
-
-
-def test_nonuniform_solid_capture_keeps_previous_registration(calibrated_window):
-    window = calibrated_window
-    register_test_back(window)
-    previous = window._back_pattern
-    window._latest_frame[75:135, 85:135] = 250
-    window._back_button.click()
-    dialog = window._setup_dialog
-    dialog._video.set_capture_center((110, 105))
-    dialog._mode.setCurrentIndex(1)
-    dialog._confirm.click()
-    assert dialog._status_key == "back_solid_invalid"
-    assert window._back_pattern is previous
-    window.set_language(Language.ZH_CN)
-    assert dialog._message.text()
-    window.close()
