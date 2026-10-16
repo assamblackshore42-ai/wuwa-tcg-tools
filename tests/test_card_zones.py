@@ -55,3 +55,29 @@ def test_zone_menu_toggle_survives_language_change_and_does_not_intercept_clicks
     QTest.mouseClick(widget, Qt.MouseButton.LeftButton, pos=widget.rect().center())
     assert clicked.count() == 1
     window.close()
+
+
+def test_ctrl_h_toggles_zones_from_child_control_and_stays_in_sync_with_menu(qtbot, qapp):
+    window = MainWindow(CardCatalog(cards=()), build_index=False)
+    qtbot.addWidget(window)
+    window.show()
+    window.activateWindow()
+    target = window._life_counter._value
+    target.setFocus()
+    qapp.processEvents()
+    action = window._card_zones_action
+    QTest.keyClick(target, Qt.Key.Key_H)
+    assert window._video.card_zones_visible
+    QTest.keyClick(target, Qt.Key.Key_H, Qt.KeyboardModifier.ControlModifier)
+    assert not window._video.card_zones_visible
+    assert not action.isChecked()
+    window.set_language(Language.EN)
+    QTest.keyClick(target, Qt.Key.Key_H, Qt.KeyboardModifier.ControlModifier)
+    assert window._video.card_zones_visible
+    assert action.isChecked()
+    action.trigger()
+    assert not window._video.card_zones_visible
+    QTest.keyClick(target, Qt.Key.Key_H, Qt.KeyboardModifier.ControlModifier)
+    assert window._video.card_zones_visible
+    assert window._life_counter.life == 20
+    window.close()

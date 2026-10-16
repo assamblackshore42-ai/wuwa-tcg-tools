@@ -30,6 +30,7 @@ from PySide6.QtGui import (
     QIcon,
     QImage,
     QKeyEvent,
+    QKeySequence,
     QMouseEvent,
     QPainter,
     QPen,
@@ -1122,6 +1123,9 @@ class MainWindow(QMainWindow):
         self._settings_menu.addMenu(self._language_menu)
         self._card_zones_action = QAction(self._settings_menu)
         self._card_zones_action.setCheckable(True)
+        self._card_zones_action.setShortcut(QKeySequence("Ctrl+H"))
+        self._card_zones_action.setAutoRepeat(False)
+        self.addAction(self._card_zones_action)
         self._card_zones_action.setChecked(self._video.card_zones_visible)
         self._card_zones_action.toggled.connect(self._video.set_card_zones_visible)
         self._settings_menu.addAction(self._card_zones_action)
