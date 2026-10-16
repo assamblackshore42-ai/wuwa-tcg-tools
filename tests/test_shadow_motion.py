@@ -97,7 +97,7 @@ def test_real_card_is_confirmed_while_shadows_move_across_it(qtbot, background):
     before = np.full((480, 800, 3), background, dtype=np.uint8)
     before[100 : 100 + height, 40:190] = cv2.resize(image, (150, height))
     after = before.copy()
-    after[100 : 100 + height, 500:650] = cv2.resize(
+    after[200 : 200 + height, 500:650] = cv2.resize(
         decode_image(second.variants[0].image_path), (150, height)
     )
     manual = engine.recognize(before, (115.0, 150.0))
@@ -124,12 +124,12 @@ def test_real_card_is_confirmed_while_shadows_move_across_it(qtbot, background):
             (11.26, 0.15, 560),
         ):
             clock.return_value = now
-            window._on_frame(shade(after, strength, x, 200))
+            window._on_frame(shade(after, strength, x, 300))
         assert window._auto_job is not None
         qtbot.waitUntil(lambda: window._auto_job is None, timeout=10_000)
         assert window._auto_previous.card.code == second.code
         clock.return_value = 11.56
-        window._on_frame(shade(after, 0.5, 600, 200))
+        window._on_frame(shade(after, 0.5, 600, 300))
         qtbot.waitUntil(lambda: window._auto_status_key == "auto_confirmed", timeout=10_000)
     assert window._candidates[0].card.code == second.code
     window.close()

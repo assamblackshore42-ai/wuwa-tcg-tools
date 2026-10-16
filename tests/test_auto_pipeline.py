@@ -61,7 +61,10 @@ def test_narrow_rotated_crop_identifies_new_card_next_to_existing_card(angle) ->
     assert result.primary.card.code == second.code
 
 
-def test_changed_region_recognizes_new_card_and_ignores_unchanged_neighbor(qtbot) -> None:
+@pytest.mark.parametrize("zones_visible", [True, False])
+def test_changed_region_recognizes_new_card_and_ignores_unchanged_neighbor(
+    qtbot, zones_visible
+) -> None:
     assets = Path(__file__).resolve().parents[1] / "assets" / "cards"
     catalog = CardCatalog.load(assets)
     first = catalog.by_code("BP01-050")
@@ -82,7 +85,7 @@ def test_changed_region_recognizes_new_card_and_ignores_unchanged_neighbor(qtbot
     detector.update(before, 0.6)
 
     after = before.copy()
-    after[100 : 100 + height, 500:650] = second_image
+    after[200 : 200 + height, 500:650] = second_image
     assert detector.update(after, 1).state == "moving"
     event = detector.update(after, 1.6)
     assert len(event.regions) == 1
@@ -112,6 +115,7 @@ def test_changed_region_recognizes_new_card_and_ignores_unchanged_neighbor(qtbot
 
     # Exercise real Qt worker completion as well as the detector/engine contract.
     window = MainWindow(engine.catalog, build_index=False)
+    window._video.set_card_zones_visible(zones_visible)
     qtbot.addWidget(window)
     window._engine = engine
     window._index_ready = True

@@ -30,8 +30,8 @@ def calibrated_window(qtbot):
     window = MainWindow(CardCatalog(cards=()), build_index=False)
     qtbot.addWidget(window)
     window._index_ready = True
-    window._latest_frame = np.zeros((240, 320, 3), dtype=np.uint8)
-    window._manual_frame_size = (320, 240)
+    window._latest_frame = np.zeros((480, 640, 3), dtype=np.uint8)
+    window._manual_frame_size = (640, 480)
     window._on_recognition_completed(window._request_id, CONFIDENT)
     window._calibrate_button.click()
     yield window
@@ -214,7 +214,7 @@ def test_manual_selection_pauses_auto_and_rejects_old_results(calibrated_window)
 
 def test_camera_stop_and_resolution_change_invalidate_calibration(calibrated_window):
     window = calibrated_window
-    window._on_frame(np.zeros((480, 640, 3), dtype=np.uint8))
+    window._on_frame(np.zeros((600, 800, 3), dtype=np.uint8))
     assert window._calibration is None
     assert not window._auto_mode.isEnabled()
     assert window._auto_status_key == "auto_recalibrate"

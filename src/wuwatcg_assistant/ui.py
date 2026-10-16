@@ -60,7 +60,7 @@ from PySide6.QtWidgets import (
 from .automatic import CardCalibration, MotionDetector, MotionProposal
 from .camera import CameraController
 from .card_back import CardBackPattern, extract_fixed_card, fixed_card_polygon
-from .card_zones import card_zone_rects
+from .card_zones import automatic_card_regions, card_zone_rects
 from .catalog import CardCatalog
 from .i18n import Language, tr
 from .match_theme import (
@@ -940,6 +940,7 @@ class _RecognitionTask(QRunnable):
         card_size: tuple[float, float] | None = None,
         change_mask: Image | None = None,
         search_regions: tuple[Polygon, ...] | None = None,
+        allowed_regions: tuple[Polygon, ...] | None = None,
     ) -> None:
         super().__init__()
         self.signals = _RecognitionSignals()
@@ -951,6 +952,7 @@ class _RecognitionTask(QRunnable):
         self._card_size = card_size
         self._change_mask = change_mask
         self._search_regions = search_regions
+        self._allowed_regions = allowed_regions
 
     def run(self) -> None:
         started = time.perf_counter()
@@ -963,6 +965,7 @@ class _RecognitionTask(QRunnable):
                     region=region,
                     card_size=self._card_size,
                     change_mask=self._change_mask,
+                    allowed_regions=self._allowed_regions,
                 )
                 if attempt.is_confident:
                     result = attempt
@@ -1527,7 +1530,10 @@ class MainWindow(QMainWindow):
         known_backs = (self._back_sample_region,) if self._back_sample_region is not None else ()
         self._motion = (
             MotionDetector(
-                self._calibration, back_pattern=self._back_pattern, known_backs=known_backs
+                self._calibration,
+                back_pattern=self._back_pattern,
+                known_backs=known_backs,
+                allowed_regions=automatic_card_regions(self._calibration.frame_size),
             )
             if self._calibration
             else None
@@ -1574,6 +1580,7 @@ class MainWindow(QMainWindow):
             self._calibration.card_size,
             self._auto_change_mask,
             proposal.recognition_regions if proposal is not None else None,
+            allowed_regions=automatic_card_regions(self._calibration.frame_size),
         )
         task.signals.completed.connect(self._on_recognition_completed)
         task.signals.failed.connect(self._on_recognition_failed)
