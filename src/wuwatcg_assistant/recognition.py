@@ -126,6 +126,7 @@ class RecognitionEngine:
         region: Polygon | None = None,
         card_size: tuple[float, float] | None = None,
         change_mask: Image | None = None,
+        allowed_regions: tuple[Polygon, ...] | None = None,
     ) -> RecognitionResult:
         started = time.perf_counter()
         if not self._index:
@@ -146,7 +147,16 @@ class RecognitionEngine:
         frame_sift = cv2.SIFT_create(  # type: ignore[attr-defined]
             nfeatures=self.config.frame_features
         )
-        frame_keypoints, frame_descriptors = frame_sift.detectAndCompute(feature_image, None)
+        feature_mask = None
+        if allowed_regions is not None:
+            feature_mask = polygon_mask((gray.shape[1], gray.shape[0]), allowed_regions)
+            feature_mask = feature_mask[
+                offset_y : offset_y + feature_image.shape[0],
+                offset_x : offset_x + feature_image.shape[1],
+            ]
+        frame_keypoints, frame_descriptors = frame_sift.detectAndCompute(
+            feature_image, feature_mask
+        )
         if frame_descriptors is None or len(frame_keypoints) < self.config.minimum_good_matches:
             return RecognitionResult((), _elapsed_ms(started), False)
         for keypoint in frame_keypoints:
@@ -173,6 +183,10 @@ class RecognitionEngine:
                 frame_size=(gray.shape[1], gray.shape[0]),
             )
             if candidate is None:
+                continue
+            if allowed_regions is not None and not polygon_center_in_regions(
+                candidate.polygon, allowed_regions
+            ):
                 continue
             if change_mask is not None and not _covers_changed_area(
                 candidate.polygon, change_mask, (gray.shape[1], gray.shape[0])
@@ -340,6 +354,22 @@ class RecognitionEngine:
         if len(candidates) == 1:
             return True
         return first.score >= candidates[1].score * self.config.confident_score_margin
+
+
+def polygon_mask(frame_size: tuple[int, int], regions: tuple[Polygon, ...]) -> Image:
+    width, height = frame_size
+    mask = np.zeros((height, width), dtype=np.uint8)
+    for region in regions:
+        cv2.fillConvexPoly(mask, np.rint(region).astype(np.int32), 255)
+    return mask
+
+
+def polygon_center_in_regions(polygon: Polygon, regions: tuple[Polygon, ...]) -> bool:
+    center = (sum(p[0] for p in polygon) / 4, sum(p[1] for p in polygon) / 4)
+    return any(
+        cv2.pointPolygonTest(np.asarray(region, dtype=np.float32), center, False) >= 0
+        for region in regions
+    )
 
 
 def _covers_changed_area(polygon: Polygon, change_mask: Image, frame_size: tuple[int, int]) -> bool:

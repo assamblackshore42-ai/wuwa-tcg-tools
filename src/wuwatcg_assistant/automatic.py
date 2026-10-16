@@ -8,7 +8,14 @@ import cv2
 import numpy as np
 
 from .card_back import CardBackPattern, fixed_card_polygon
-from .recognition import Image, Polygon, is_plausible_card_polygon, polygon_dimensions
+from .recognition import (
+    Image,
+    Polygon,
+    is_plausible_card_polygon,
+    polygon_center_in_regions,
+    polygon_dimensions,
+    polygon_mask,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,11 +63,22 @@ class MotionDetector:
         settle_seconds: float = 0.25,
         back_pattern: CardBackPattern | None = None,
         known_backs: tuple[Polygon, ...] = (),
+        allowed_regions: tuple[Polygon, ...] | None = None,
     ) -> None:
         self.calibration = calibration
         self.settle_seconds = settle_seconds
         self.back_pattern = back_pattern
-        self._back_regions = list(known_backs)
+        self.allowed_regions = allowed_regions
+        self._allowed_mask = (
+            polygon_mask(calibration.frame_size, allowed_regions)
+            if allowed_regions is not None
+            else None
+        )
+        self._back_regions = [
+            region
+            for region in known_backs
+            if allowed_regions is None or polygon_center_in_regions(region, allowed_regions)
+        ]
         self._previous: Image | None = None
         self._baseline: Image | None = None
         self._last_motion: Image | None = None
@@ -113,6 +131,15 @@ class MotionDetector:
         card_area = self.calibration.card_size[0] * self.calibration.card_size[1] * scale**2
         illumination_sigma = max(2.0, self.calibration.card_size[0] * scale * 0.1)
         moving = _motion_pixels(self._previous, smoothed, illumination_sigma)
+        allowed = (
+            cv2.resize(
+                self._allowed_mask, (gray.shape[1], gray.shape[0]), interpolation=cv2.INTER_NEAREST
+            )
+            > 0
+            if self._allowed_mask is not None
+            else np.ones(gray.shape, dtype=bool)
+        )
+        moving &= allowed
         self._previous = smoothed
         assert self._last_motion is not None and self._versions is not None
         has_motion = np.count_nonzero(moving) > max(8, card_area * 0.015)
@@ -133,9 +160,11 @@ class MotionDetector:
             > difference.size * 0.1
         ):
             return MotionObservation("recalibrate", changed_ratio=ratio)
+        difference[~allowed] = 0
         shadow = _shadow_pixels(self._baseline, smoothed, illumination_sigma)
         difference[shadow] = 0
         closed = cv2.morphologyEx(difference, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+        closed[~allowed] = 0
         contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         proposals: list[MotionProposal] = []
         protected = np.zeros(gray.shape, dtype=bool)
@@ -174,6 +203,10 @@ class MotionDetector:
                 (float(point[0] / scale), float(point[1] / scale))
                 for point in cv2.boxPoints(cv2.minAreaRect(contour))
             )  # type: ignore[assignment]
+            if self.allowed_regions is not None and not polygon_center_in_regions(
+                change_region, self.allowed_regions
+            ):
+                continue
             if any(_same_change(change_region, existing.change_region) for existing in proposals):
                 continue
             search_regions = _card_search_regions(change_region, self.calibration.card_size)
