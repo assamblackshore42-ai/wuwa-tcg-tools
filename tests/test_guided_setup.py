@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
@@ -137,3 +138,36 @@ def test_resolution_change_requires_new_setup(scene):
     setup.observe(frame, 0)
     with pytest.raises(ValueError):
         setup.observe(np.zeros((720, 1280, 3), np.uint8), 1)
+
+
+def test_duplicate_completion_cannot_count_as_two_observations(scene):
+    frame, result = scene
+    setup = GuidedSetup((640, 480))
+    setup.observe(frame, 0)
+    request = setup.request(frame, 1)
+    setup.complete(request, result)
+    setup.complete(request, result)
+    assert setup.stage == SetupStage.FRONT
+    setup.complete(setup.request(frame, 2), result)
+    assert setup.stage == SetupStage.BACK
+
+
+@pytest.mark.parametrize("angle", [-27, 27, 90])
+@pytest.mark.parametrize("patterned", [True, False])
+def test_card_can_be_registered_when_rotated_in_the_guide(scene, angle, patterned):
+    frame, result = scene
+    matrix = cv2.getRotationMatrix2D((320, 240), angle, 1)
+    rotated = cv2.warpAffine(frame, matrix, (640, 480), borderValue=(35, 35, 35))
+    points = cv2.transform(np.asarray([REGION], np.float32), matrix)[0]
+    polygon = tuple((float(x), float(y)) for x, y in points)
+    recognition = replace(result, candidates=(replace(result.primary, polygon=polygon),))
+    setup = GuidedSetup((640, 480))
+    register_front(setup, rotated, recognition)
+    back = cv2.warpAffine(
+        back_frame(frame, patterned), matrix, (640, 480), borderValue=(35, 35, 35)
+    )
+    setup.observe(back, 2)
+    for now in (3.0, 4.0):
+        setup.observe(back, now)
+        setup.complete(setup.request(back, now), EMPTY)
+    assert setup.stage == SetupStage.READY

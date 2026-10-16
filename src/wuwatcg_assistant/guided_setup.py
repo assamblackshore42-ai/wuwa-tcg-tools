@@ -49,6 +49,7 @@ class GuidedSetup:
         self._anchor: Image | None = None
         self._last_motion = 0.0
         self._next_attempt = 0.0
+        self._completed_request: SetupRequest | None = None
         self.revision = 0
 
     def observe(self, frame: Image, now: float) -> None:
@@ -85,6 +86,9 @@ class GuidedSetup:
         self._back_confirmation = None
 
     def complete(self, request: SetupRequest, result: RecognitionResult) -> None:
+        if request is self._completed_request:
+            return
+        self._completed_request = request
         if request.stage != self.stage or request.revision != self.revision:
             return
         if self.stage == SetupStage.FRONT:
@@ -195,7 +199,8 @@ def _card_outlines(frame: Image, guide: Polygon, size: tuple[float, float]) -> t
             continue
         if cv2.contourArea(contour) / (short * long) < 0.9:
             continue
-        corners = cv2.boxPoints(rect)
+        # Canny contours lie on the pixel boundary; rectify from pixel centers.
+        corners = cv2.boxPoints(rect) + 0.5
         if not all(
             cv2.pointPolygonTest(np.asarray(guide, np.float32), tuple(map(float, p)), False) >= 0
             for p in corners
