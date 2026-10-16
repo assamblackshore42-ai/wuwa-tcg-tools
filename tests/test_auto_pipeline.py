@@ -1,4 +1,5 @@
 from pathlib import Path
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -6,9 +7,10 @@ import numpy as np
 from wuwatcg_assistant.automatic import CardCalibration, MotionDetector
 from wuwatcg_assistant.catalog import CardCatalog
 from wuwatcg_assistant.recognition import RecognitionEngine, decode_image
+from wuwatcg_assistant.ui import MainWindow
 
 
-def test_changed_region_recognizes_new_card_and_ignores_unchanged_neighbor() -> None:
+def test_changed_region_recognizes_new_card_and_ignores_unchanged_neighbor(qtbot) -> None:
     assets = Path(__file__).resolve().parents[1] / "assets" / "cards"
     catalog = CardCatalog.load(assets)
     first = catalog.by_code("BP01-050")
@@ -56,3 +58,30 @@ def test_changed_region_recognizes_new_card_and_ignores_unchanged_neighbor() -> 
         change_mask=event.change_mask,
     )
     assert removed.primary is None
+
+    # Exercise real Qt worker completion as well as the detector/engine contract.
+    window = MainWindow(engine.catalog, build_index=False)
+    qtbot.addWidget(window)
+    window._engine = engine
+    window._index_ready = True
+    window._latest_frame = before
+    window._manual_frame_size = (800, 480)
+    window._on_recognition_completed(window._request_id, manual)
+    window._calibrate_card()
+    window._auto_mode.setCurrentIndex(2)
+    with patch("wuwatcg_assistant.ui.time.monotonic", return_value=10) as clock:
+        window._on_frame(before)
+        clock.return_value = 10.6
+        window._on_frame(before)
+        clock.return_value = 11
+        window._on_frame(after)
+        clock.return_value = 11.6
+        window._on_frame(after)
+        qtbot.waitUntil(lambda: window._auto_job is None, timeout=10_000)
+        assert window._auto_previous.card.code == second.code
+        assert window._candidates[0].card.code == first.code
+        clock.return_value = 12
+        window._on_frame(after)
+        qtbot.waitUntil(lambda: window._auto_status_key == "auto_confirmed", timeout=10_000)
+    assert window._candidates[0].card.code == second.code
+    window.close()
