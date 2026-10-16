@@ -33,15 +33,15 @@ def window(qtbot):
 @pytest.fixture
 def scene():
     catalog = CardCatalog.load(Path(__file__).resolve().parents[1] / "assets" / "cards")
-    card = catalog.by_code("BP01-050")
+    card = catalog.by_code("BP01-049")
     front = np.full((480, 640, 3), 35, np.uint8)
     front[180:390, 245:395] = cv2.resize(decode_image(card.variants[0].image_path), (150, 210))
     region = ((245.0, 180.0), (395.0, 180.0), (395.0, 390.0), (245.0, 390.0))
     candidate = RecognitionCandidate(
         card, card.variants[0].image_path, 30, 20, 18, 0.9, False, region
     )
-    back = front.copy()
-    back[180:390, 245:395] = (150, 70, 45)
+    back = np.full_like(front, 35)
+    back[135:345, 245:395] = (150, 70, 45)
     return front, back, RecognitionResult((candidate,), 1, True)
 
 
@@ -66,10 +66,11 @@ def front_step(window, scene):
     assert window._setup.stage == SetupStage.BACK
 
 
-def test_no_dialogs_or_registration_buttons_and_both_steps_are_required(window, scene):
+def test_front_is_automatic_but_back_requires_confirmation(window, scene):
     front, back, result = scene
     assert not window.findChildren(QDialog)
-    assert not window._setup_panel.findChildren(QPushButton)
+    assert window._confirm_back_button in window._setup_panel.findChildren(QPushButton)
+    assert window._confirm_back_button.isHidden()
     assert not window._auto_mode.isEnabled()
     feed(window, front, 0, result)
     assert window._setup.stage == SetupStage.FRONT
@@ -88,7 +89,13 @@ def test_no_dialogs_or_registration_buttons_and_both_steps_are_required(window, 
     assert not window._baseline_button.isEnabled()
     for now in (3.0, 4.0, 4.7):
         feed(window, back, now, EMPTY)
+    assert window._setup.stage == SetupStage.BACK
+    assert window._setup_job is None
+    assert window._video._analysis_region == window._setup.back_capture_region
+    assert window._back_pattern is None
+    window._confirm_back_button.click()
     assert window._setup.stage == SetupStage.READY
+    assert window._confirm_back_button.isHidden()
     assert not window._video._setup_active
     assert window._video.card_zones_visible
     assert window._calibration.card_size == (150, 210)
@@ -110,16 +117,11 @@ def test_clicks_and_drags_do_not_interrupt_mandatory_registration(window, scene)
     assert window._setup.stage == SetupStage.FRONT
 
 
-@pytest.mark.parametrize("stage", ["front", "back"])
 @pytest.mark.parametrize("change", ["stop", "resolution", "error", "reconnect"])
-def test_camera_changes_invalidate_inflight_setup_results(window, scene, stage, change):
+def test_camera_changes_invalidate_inflight_setup_results(window, scene, change):
     front, back, result = scene
-    if stage == "back":
-        front_step(window, scene)
-        frame, recognition = back, EMPTY
-    else:
-        window._index_ready = True
-        frame, recognition = front, result
+    window._index_ready = True
+    frame, recognition = front, result
     feed(window, frame, 3, recognition)
     with (
         patch("wuwatcg_assistant.ui.time.monotonic", return_value=4),
@@ -143,15 +145,17 @@ def test_camera_changes_invalidate_inflight_setup_results(window, scene, stage, 
     assert window._setup is None or window._setup.stage == SetupStage.FRONT
 
 
-def test_worker_failure_does_not_register_empty_result_as_back(window, scene):
+def test_back_capture_does_not_schedule_automatic_recognition(window, scene):
     front_step(window, scene)
     _, back, _ = scene
-    window._engine.recognize.side_effect = RuntimeError("test failure")
+    window._engine.reset_mock()
+    window._engine.recognize.side_effect = RuntimeError("must not be called")
     for now in (2.0, 3.0, 4.0):
         feed(window, back, now, EMPTY)
     assert window._setup.stage == SetupStage.BACK
     assert window._back_pattern is None
     assert window._setup_job is None
+    window._engine.recognize.assert_not_called()
     assert not window._auto_mode.isEnabled()
 
 
@@ -177,7 +181,7 @@ def test_real_workers_complete_setup_and_detect_a_flip(qtbot, scene, patterned):
         sample = cv2.GaussianBlur(sample, (5, 5), 0)
         cv2.putText(sample, "BACK", (20, 110), cv2.FONT_HERSHEY_SIMPLEX, 1, (10, 10, 10), 3)
         cv2.rectangle(sample, (0, 0), (149, 209), (240, 240, 240), 3)
-        back[180:390, 245:395] = sample
+        back[135:345, 245:395] = sample
     window = MainWindow(engine.catalog, build_index=False)
     qtbot.addWidget(window)
     window._engine = engine
@@ -189,6 +193,8 @@ def test_real_workers_complete_setup_and_detect_a_flip(qtbot, scene, patterned):
                 clock.return_value = now
                 window._on_frame(frame)
                 qtbot.waitUntil(lambda: window._setup_job is None, timeout=10_000)
+        assert window._setup.stage == SetupStage.BACK
+        window._confirm_back_button.click()
         assert window._setup.stage == SetupStage.READY
         expected = CardBackMode.PATTERNED if patterned else CardBackMode.SOLID
         assert window._back_pattern.mode == expected
@@ -196,9 +202,11 @@ def test_real_workers_complete_setup_and_detect_a_flip(qtbot, scene, patterned):
         for now in (6.0, 6.5):
             clock.return_value = now
             window._on_frame(back)
+        flipped = np.full_like(front, 35)
+        flipped[135:345, 245:395] = front[180:390, 245:395]
         for now in (7.0, 7.5, 8.0, 8.5):
             clock.return_value = now
-            window._on_frame(front)
+            window._on_frame(flipped)
             qtbot.waitUntil(lambda: window._auto_job is None, timeout=10_000)
         assert window._candidates[0].card.code == card.code
         assert window._auto_status_key == "auto_confirmed"

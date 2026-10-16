@@ -1017,6 +1017,7 @@ class MainWindow(QMainWindow):
         self._back_pattern: CardBackPattern | None = None
         self._back_sample_region: Polygon | None = None
         self._back_status_key = "back_unset"
+        self._back_capture_error = False
         self._setup: GuidedSetup | None = None
         self._setup_job: tuple[int, GuidedSetup, SetupRequest] | None = None
         self._motion: MotionDetector | None = None
@@ -1196,6 +1197,9 @@ class MainWindow(QMainWindow):
         back_row.addWidget(self._back_preview)
         back_row.addWidget(self._back_status, 1)
         setup.addLayout(back_row)
+        self._confirm_back_button = QPushButton()
+        self._confirm_back_button.clicked.connect(self._confirm_setup_back)
+        setup.addWidget(self._confirm_back_button)
         left_layout.addWidget(self._setup_panel)
         left_layout.addWidget(self._auto_status)
         left_layout.addWidget(self._status)
@@ -1485,6 +1489,7 @@ class MainWindow(QMainWindow):
     def _invalidate_calibration(self) -> None:
         self._setup = None
         self._setup_job = None
+        self._back_capture_error = False
         self._video.set_setup_active(False)
         self._cancel_auto_requests()
         self._calibration = None
@@ -1654,7 +1659,21 @@ class MainWindow(QMainWindow):
         instruction = key + "_instructions"
         if stage == SetupStage.FRONT and not self._index_ready:
             instruction = "guided_index"
+        if stage == SetupStage.BACK and self._back_capture_error:
+            instruction = "guided_back_capture_error"
         self._setup_instruction.setText(tr(self._language, instruction))
+        self._confirm_back_button.setText(tr(self._language, "guided_back_confirm"))
+        self._confirm_back_button.setVisible(stage == SetupStage.BACK)
+        region = self._setup.back_capture_region if self._setup is not None else None
+        self._confirm_back_button.setEnabled(
+            stage == SetupStage.BACK
+            and region is not None
+            and self._latest_frame is not None
+            and all(
+                0 <= x <= self._latest_frame.shape[1] and 0 <= y <= self._latest_frame.shape[0]
+                for x, y in region
+            )
+        )
         if calibration is None:
             self._size_status.setText(tr(self._language, "guided_size_pending"))
         else:
@@ -1678,8 +1697,9 @@ class MainWindow(QMainWindow):
         self._update_setup_status()
         self._video.set_selection(
             None,
-            setup.front.polygon if setup.front is not None else None,
-            analysis_region=setup.guide,
+            analysis_region=(
+                setup.back_capture_region if setup.stage == SetupStage.BACK else setup.guide
+            ),
         )
         if (
             not self._index_ready
@@ -1708,16 +1728,28 @@ class MainWindow(QMainWindow):
         if previous_stage == SetupStage.FRONT and setup.stage == SetupStage.BACK:
             self._display_recognition(result)
             assert setup.front is not None
-            self._video.set_selection(None, setup.front.polygon, setup.guide)
-        if setup.stage == SetupStage.READY:
-            assert setup.calibration is not None and setup.pattern is not None
-            assert setup.back_region is not None
-            self._apply_calibration(setup.calibration)
-            self._register_card_back(setup.pattern, setup.back_region)
-            self._setup = setup
-            self._video.set_selection(None)
-            self._auto_mode.setCurrentIndex(2)
-            self._reset_auto_baseline()
+            self._video.set_selection(None, analysis_region=setup.back_capture_region)
+        self._update_setup_status()
+
+    def _confirm_setup_back(self) -> None:
+        setup = self._setup
+        if setup is None or setup.stage != SetupStage.BACK or self._latest_frame is None:
+            return
+        try:
+            setup.capture_back(self._latest_frame)
+        except ValueError:
+            self._back_capture_error = True
+            self._update_setup_status()
+            return
+        self._back_capture_error = False
+        assert setup.calibration is not None
+        self._apply_calibration(setup.calibration)
+        assert setup.pattern is not None and setup.back_region is not None
+        self._register_card_back(setup.pattern, setup.back_region)
+        self._setup = setup
+        self._video.set_selection(None)
+        self._auto_mode.setCurrentIndex(2)
+        self._reset_auto_baseline()
         self._update_setup_status()
 
     def _register_card_back(self, pattern: CardBackPattern, region: Polygon) -> None:

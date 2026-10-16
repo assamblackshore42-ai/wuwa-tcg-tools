@@ -12,6 +12,10 @@ class Language(StrEnum):
 
 TRANSLATIONS: dict[Language, dict[str, str]] = {
     Language.JA: {
+        "guided_back_confirm": "裏面確定",
+        "guided_back_capture_error": (
+            "取得できませんでした。カード全体が枠内に収まっているか確認し、もう一度「裏面確定」を押してください。"
+        ),
         "guided_wait_camera": "カメラを開始して登録を進めます",
         "guided_wait_camera_instructions": ("カメラ起動後、カードと裏面を順番に自動登録します。"),
         "guided_front": "1 / 2　カードの登録",
@@ -21,8 +25,7 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         ),
         "guided_back": "2 / 2　裏面の登録",
         "guided_back_instructions": (
-            "同じ場所でカードを裏返し、手を離してください。模様あり・"
-            "無地を自動判定します。登録できるまでこの手順で待機します。"
+            "枠に裏向きのカードを合わせ、「裏面確定」を押してください。枠内の画像を取得します。"
         ),
         "guided_ready": "登録完了",
         "guided_ready_instructions": (
@@ -129,6 +132,10 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "p2_advantage_short": "P2 優勢",
     },
     Language.EN: {
+        "guided_back_confirm": "Confirm card back",
+        "guided_back_capture_error": (
+            "Capture failed. Check that the complete card is inside the frame and confirm again."
+        ),
         "guided_wait_camera": "Start the camera to register your card",
         "guided_wait_camera_instructions": (
             "The card and its back will be registered automatically in order."
@@ -140,8 +147,8 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         ),
         "guided_back": "2 / 2  Register card back",
         "guided_back_instructions": (
-            "Turn the same card face down in the same place and remove your hands. "
-            "Patterned or solid color is detected automatically. This step is required."
+            "Align the face-down card with the fixed frame, then press Confirm card back "
+            "to capture the image inside it."
         ),
         "guided_ready": "Registration complete",
         "guided_ready_instructions": (
@@ -248,6 +255,8 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "p2_advantage_short": "P2 Ahead",
     },
     Language.ZH_CN: {
+        "guided_back_confirm": "确认卡背",
+        "guided_back_capture_error": ("获取失败。请确认完整卡牌位于框内，然后再次点击“确认卡背”。"),
         "guided_wait_camera": "请启动摄像头，开始登记",
         "guided_wait_camera_instructions": ("摄像头启动后，将依次自动登记卡牌和卡背。"),
         "guided_front": "1 / 2　登记卡牌",
@@ -256,8 +265,7 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         ),
         "guided_back": "2 / 2　登记卡背",
         "guided_back_instructions": (
-            "请在同一位置将卡牌翻至背面并移开双手。系统会自"
-            "动判断图案或纯色。此步骤为必需，成功后才会继续。"
+            "请将背面朝上的卡牌对齐固定框，然后点击“确认卡背”，获取框内图像。"
         ),
         "guided_ready": "登记完成",
         "guided_ready_instructions": (

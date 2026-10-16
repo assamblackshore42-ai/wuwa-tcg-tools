@@ -50,40 +50,46 @@ def back_frame(frame, patterned=False):
 
 
 @pytest.mark.parametrize("patterned", [True, False])
-def test_front_then_back_requires_separate_stable_confirmations_and_selects_mode(scene, patterned):
+def test_back_waits_for_explicit_capture_and_selects_mode(scene, patterned):
     frame, result = scene
     setup = GuidedSetup((640, 480))
     register_front(setup, frame, result)
     back = back_frame(frame, patterned)
-    setup.observe(back, 2)
-    assert setup.request(back, 2.5) is None
-    for now in (3.0, 3.7):
+    for now in (2.0, 3.0, 4.0):
         setup.observe(back, now)
-        request = setup.request(back, now)
-        assert request is not None
-        setup.complete(request, EMPTY)
-        if now == 3:
-            assert setup.stage == SetupStage.BACK
+        assert setup.request(back, now) is None
+    assert setup.stage == SetupStage.BACK
+    assert setup.pattern is None
+    assert setup.back_capture_region == REGION
+    setup.capture_back(back)
     assert setup.stage == SetupStage.READY
-    assert setup.calibration.card_size == (80, 120)
+    assert setup.back_region == REGION
     assert setup.pattern.mode == (CardBackMode.PATTERNED if patterned else CardBackMode.SOLID)
-    assert setup.pattern.matches(back, setup.back_region)
+    assert np.array_equal(setup.pattern.image, back[180:300, 280:360])
     assert setup.request(back, 5) is None
 
 
-def test_unchanged_face_or_another_recognized_face_is_never_registered_as_back(scene):
+def test_capture_does_not_require_automatic_outline_or_matching(scene):
     frame, result = scene
     setup = GuidedSetup((640, 480))
     register_front(setup, frame, result)
-    for now in (3.0, 4.0, 5.0):
-        setup.observe(frame, now)
-        setup.complete(setup.request(frame, now), EMPTY)
-    assert setup.stage == SetupStage.BACK
-    back = back_frame(frame)
-    setup.observe(back, 6)
-    for now in (7.0, 8.0):
-        setup.observe(back, now)
-        setup.complete(setup.request(back, now), result)
+    # A solid reference can be captured even with no visible table/card boundary.
+    # The conservative edge checks remain in the later exclusion matcher.
+    same_color = np.full_like(frame, (150, 70, 45))
+    setup.capture_back(same_color)
+    assert setup.stage == SetupStage.READY
+    assert setup.pattern.mode == CardBackMode.SOLID
+    assert not setup.pattern.matches(same_color, setup.back_region)
+
+
+def test_capture_requires_front_registration_and_matching_camera_resolution(scene):
+    frame, result = scene
+    setup = GuidedSetup((640, 480))
+    with pytest.raises(ValueError):
+        setup.capture_back(frame)
+    register_front(setup, frame, result)
+    with pytest.raises(ValueError):
+        setup.capture_back(np.zeros((720, 1280, 3), np.uint8))
     assert setup.stage == SetupStage.BACK
     assert setup.pattern is None
 
@@ -105,31 +111,6 @@ def test_motion_and_failed_recognition_reset_confirmation_and_reject_stale_resul
     setup.complete(setup.request(frame, 4), EMPTY)
     setup.complete(setup.request(frame, 5), result)
     assert setup.stage == SetupStage.FRONT
-
-
-@pytest.mark.parametrize("case", ["empty", "wrong_size", "occluded", "off_position", "same_table"])
-def test_non_card_or_uncertain_back_does_not_complete_required_setup(scene, case):
-    frame, result = scene
-    setup = GuidedSetup((640, 480))
-    register_front(setup, frame, result)
-    after = back_frame(frame)
-    if case == "empty":
-        after[:] = 35
-    elif case == "wrong_size":
-        after[150:330, 250:390] = (150, 70, 45)
-    elif case == "occluded":
-        cv2.circle(after, (320, 180), 45, (110, 150, 200), -1)
-    elif case == "off_position":
-        after[:] = 35
-        after[180:300, 380:460] = (150, 70, 45)
-    elif case == "same_table":
-        after[:] = (150, 70, 45)
-    setup.observe(after, 2)
-    for now in (3.0, 4.0):
-        setup.observe(after, now)
-        setup.complete(setup.request(after, now), EMPTY)
-    assert setup.stage == SetupStage.BACK
-    assert setup.pattern is None
 
 
 def test_resolution_change_requires_new_setup(scene):
@@ -163,11 +144,8 @@ def test_card_can_be_registered_when_rotated_in_the_guide(scene, angle, patterne
     recognition = replace(result, candidates=(replace(result.primary, polygon=polygon),))
     setup = GuidedSetup((640, 480))
     register_front(setup, rotated, recognition)
-    back = cv2.warpAffine(
-        back_frame(frame, patterned), matrix, (640, 480), borderValue=(35, 35, 35)
-    )
-    setup.observe(back, 2)
-    for now in (3.0, 4.0):
-        setup.observe(back, now)
-        setup.complete(setup.request(back, now), EMPTY)
+    assert setup.back_capture_region == pytest.approx(np.asarray(REGION))
+    # The back is placed upright in the fixed calibrated frame, independently
+    # of the orientation used to register the front.
+    setup.capture_back(back_frame(frame, patterned))
     assert setup.stage == SetupStage.READY
