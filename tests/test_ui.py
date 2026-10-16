@@ -251,6 +251,23 @@ def test_player_state_row_places_battle_status_below_life(qtbot: object) -> None
     window.close()
 
 
+def test_compact_controls_preserve_values_and_restore_height(qtbot):
+    counter = LifeCounter()
+    battle = BattleStatusCard()
+    qtbot.addWidget(counter)
+    qtbot.addWidget(battle)
+    counter.adjust(-3)
+    battle.set_status(BattleStatus.PLAYER_TWO_ADVANTAGE)
+    heights = [widget.sizeHint().height() for widget in (counter, battle)]
+    for widget, height in zip((counter, battle), heights, strict=True):
+        widget.set_compact(True)
+        assert widget.sizeHint().height() < height
+        widget.set_compact(False)
+        assert widget.sizeHint().height() == height
+    assert counter.life == 17
+    assert battle.status == BattleStatus.PLAYER_TWO_ADVANTAGE
+
+
 def test_battle_status_contents_are_centered_in_card(qtbot: object) -> None:
     battle_status = BattleStatusCard()
     layout = battle_status._card.layout()

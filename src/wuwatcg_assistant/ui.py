@@ -38,6 +38,7 @@ from PySide6.QtGui import (
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QButtonGroup,
     QColorDialog,
     QComboBox,
@@ -486,7 +487,8 @@ class LifeCounter(QWidget):
         self._title = QLabel()
         heading = QVBoxLayout()
         heading.setSpacing(3)
-        heading.addWidget(section_kicker("LIFE POINT", PLAYER))
+        self._kicker = section_kicker("LIFE POINT", PLAYER)
+        heading.addWidget(self._kicker)
         heading.addWidget(self._title)
         header.addLayout(heading)
         header.addStretch()
@@ -532,6 +534,8 @@ class LifeCounter(QWidget):
 
         self._reset_button = QPushButton()
         self._reset_button.clicked.connect(self.reset)
+        self._card_layout = card_layout
+        self._header_layout = header
 
         card_layout.addLayout(header)
         card_layout.addLayout(counter_row)
@@ -551,6 +555,22 @@ class LifeCounter(QWidget):
     @property
     def life(self) -> int:
         return self._value.value()
+
+    def set_compact(self, compact: bool) -> None:
+        self._kicker.setVisible(not compact)
+        self._card_layout.removeWidget(self._reset_button)
+        self._header_layout.removeWidget(self._reset_button)
+        if compact:
+            self._header_layout.insertWidget(2, self._reset_button)
+        else:
+            self._card_layout.addWidget(self._reset_button)
+        margin = 10 if compact else 18
+        self._card_layout.setContentsMargins(
+            14 if compact else 22, margin, 14 if compact else 22, margin
+        )
+        self._card_layout.setSpacing(6 if compact else 12)
+        self._card.updateGeometry()
+        self.layout().invalidate()
 
     @property
     def counter_visible(self) -> bool:
@@ -818,9 +838,8 @@ class BattleStatusCard(QWidget):
         card_layout.setContentsMargins(18, 18, 18, 18)
         card_layout.setSpacing(6)
         card_layout.addStretch()
-        card_layout.addWidget(
-            section_kicker("BATTLE STATUS", NEUTRAL), 0, Qt.AlignmentFlag.AlignCenter
-        )
+        self._kicker = section_kicker("BATTLE STATUS", NEUTRAL)
+        card_layout.addWidget(self._kicker, 0, Qt.AlignmentFlag.AlignCenter)
         self._title = QLabel()
         self._title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._title.setWordWrap(True)
@@ -847,6 +866,8 @@ class BattleStatusCard(QWidget):
             options_layout.addWidget(button, 1)
         card_layout.addWidget(options)
         card_layout.addStretch()
+        self._card_layout = card_layout
+        self._options = options
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -857,6 +878,17 @@ class BattleStatusCard(QWidget):
     @property
     def status(self) -> BattleStatus:
         return self._status
+
+    def set_compact(self, compact: bool) -> None:
+        self._kicker.setVisible(not compact)
+        self._card_layout.setContentsMargins(
+            10 if compact else 18, 8 if compact else 18, 10 if compact else 18, 8 if compact else 18
+        )
+        self._card_layout.setDirection(
+            QBoxLayout.Direction.LeftToRight if compact else QBoxLayout.Direction.TopToBottom
+        )
+        self._card.updateGeometry()
+        self.layout().invalidate()
 
     def set_base_font_size(self, base_size: float) -> None:
         _apply_ui_font(self._title, base_size, UiFontRole.SECTION_TITLE)
