@@ -17,7 +17,9 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
             "取得できませんでした。カード全体が枠内に収まっているか確認し、もう一度「裏面確定」を押してください。"
         ),
         "guided_wait_camera": "カメラを開始して登録を進めます",
-        "guided_wait_camera_instructions": ("カメラ起動後、カードと裏面を順番に自動登録します。"),
+        "guided_wait_camera_instructions": (
+            "カメラ起動後、カード登録と裏面の取得を順番に進めます。"
+        ),
         "guided_front": "1 / 2　カードの登録",
         "guided_front_instructions": (
             "中央の点線枠内に、表向きのカードを1枚置いて手を離して"
@@ -138,7 +140,7 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         ),
         "guided_wait_camera": "Start the camera to register your card",
         "guided_wait_camera_instructions": (
-            "The card and its back will be registered automatically in order."
+            "Register a card first, then align its back with the frame and confirm capture."
         ),
         "guided_front": "1 / 2  Register card",
         "guided_front_instructions": (
@@ -258,7 +260,9 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "guided_back_confirm": "确认卡背",
         "guided_back_capture_error": ("获取失败。请确认完整卡牌位于框内，然后再次点击“确认卡背”。"),
         "guided_wait_camera": "请启动摄像头，开始登记",
-        "guided_wait_camera_instructions": ("摄像头启动后，将依次自动登记卡牌和卡背。"),
+        "guided_wait_camera_instructions": (
+            "摄像头启动后，先自动登记卡牌，再对齐固定框确认获取卡背。"
+        ),
         "guided_front": "1 / 2　登记卡牌",
         "guided_front_instructions": (
             "请将一张正面卡牌放在中央虚线框内，并移开双手。稳定识别后将自动进入下一步。"
