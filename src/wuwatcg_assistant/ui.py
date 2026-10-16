@@ -31,9 +31,11 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
     QResizeEvent,
+    QTransform,
 )
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QColorDialog,
     QComboBox,
     QFrame,
@@ -631,19 +633,34 @@ class TurnStatePanel(QWidget):
         button.setToolTip(tr(self._language, tooltip_key, action=label))
 
 
+class BattleStatus(StrEnum):
+    """The same three states as match-ui's ApiBattleStatus contract."""
+
+    PLAYER_ONE_ADVANTAGE = "player_one_advantage"
+    EVEN = "even"
+    PLAYER_TWO_ADVANTAGE = "player_two_advantage"
+
+
 class BattleStatusCard(QWidget):
-    """A standalone advantage/disadvantage card beside the life counter."""
+    """Explicit, exclusive battle status selection, initially even."""
+
+    OPTIONS = (
+        (BattleStatus.PLAYER_ONE_ADVANTAGE, "p1_advantage", "p1_advantage_short"),
+        (BattleStatus.EVEN, "battle_even", "even_short"),
+        (BattleStatus.PLAYER_TWO_ADVANTAGE, "p2_advantage", "p2_advantage_short"),
+    )
 
     def __init__(self) -> None:
         super().__init__()
         self._language = Language.JA
+        self._status = BattleStatus.EVEN
         self.setStyleSheet(MATCH_CONTROLS_STYLE)
         self._card = QFrame()
         self._card.setObjectName("battleStatusCard")
 
         card_layout = QVBoxLayout(self._card)
         card_layout.setContentsMargins(18, 18, 18, 18)
-        card_layout.setSpacing(8)
+        card_layout.setSpacing(6)
         card_layout.addStretch()
         card_layout.addWidget(
             section_kicker("BATTLE STATUS", NEUTRAL), 0, Qt.AlignmentFlag.AlignCenter
@@ -653,55 +670,80 @@ class BattleStatusCard(QWidget):
         self._title.setWordWrap(True)
         card_layout.addWidget(self._title, 0, Qt.AlignmentFlag.AlignCenter)
 
-        self._advantage_button = QPushButton()
-        self._advantage_button.setObjectName("advantageToggle")
-        self._advantage_button.setCheckable(True)
-        self._advantage_button.setIconSize(QSize(42, 42))
-        self._advantage_button.setMinimumSize(82, 62)
-        self._advantage_button.toggled.connect(self._update_advantage)
-        card_layout.addWidget(self._advantage_button, 0, Qt.AlignmentFlag.AlignCenter)
+        self._status_icon = QLabel()
+        self._status_icon.setFixedSize(24, 24)
+        card_layout.addWidget(self._status_icon, 0, Qt.AlignmentFlag.AlignCenter)
 
-        self._advantage_label = QLabel()
-        self._advantage_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        card_layout.addWidget(self._advantage_label, 0, Qt.AlignmentFlag.AlignCenter)
+        self._status_label = QLabel()
+        self._status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        card_layout.addWidget(self._status_label, 0, Qt.AlignmentFlag.AlignCenter)
+        options = QFrame()
+        options.setObjectName("battleStatusOptions")
+        options_layout = QHBoxLayout(options)
+        options_layout.setContentsMargins(5, 5, 5, 5)
+        options_layout.setSpacing(8)
+        self._status_group = QButtonGroup(self)
+        self._status_group.setExclusive(True)
+        self._status_buttons: dict[BattleStatus, QPushButton] = {}
+        for status, _label_key, _short_key in self.OPTIONS:
+            button = QPushButton()
+            button.setProperty("battleStatus", status.value)
+            button.setCheckable(True)
+            button.setMinimumHeight(42)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda _checked, selected=status: self.set_status(selected))
+            self._status_group.addButton(button)
+            self._status_buttons[status] = button
+            options_layout.addWidget(button, 1)
+        card_layout.addWidget(options)
         card_layout.addStretch()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self._card)
         self.set_language(Language.JA)
-        self._update_advantage(False)
         self.set_base_font_size(DEFAULT_UI_BASE_FONT_PT)
 
     @property
-    def is_disadvantaged(self) -> bool:
-        return self._advantage_button.isChecked()
+    def status(self) -> BattleStatus:
+        return self._status
 
     def set_base_font_size(self, base_size: float) -> None:
         _apply_ui_font(self._title, base_size, UiFontRole.SECTION_TITLE)
-        _apply_ui_font(self._advantage_label, base_size, UiFontRole.EMPHASIS)
+        _apply_ui_font(self._status_label, base_size, UiFontRole.EMPHASIS)
+        for button in self._status_buttons.values():
+            _apply_ui_font(button, base_size, UiFontRole.LABEL)
+            button.setMinimumWidth(button.fontMetrics().horizontalAdvance(button.text()) + 24)
 
     def set_language(self, language: Language) -> None:
         self._language = language
         self._title.setText(tr(language, "battle_status"))
-        self._advantage_button.setAccessibleName(tr(language, "toggle_battle_status"))
-        self._update_advantage(self.is_disadvantaged)
+        for status, label_key, short_key in self.OPTIONS:
+            button = self._status_buttons[status]
+            button.setText(tr(language, short_key))
+            button.setMinimumWidth(button.fontMetrics().horizontalAdvance(button.text()) + 24)
+            button.setAccessibleName(tr(language, label_key))
+            button.setToolTip(tr(language, label_key))
+        self.set_status(self._status)
 
-    def _update_advantage(self, disadvantaged: bool) -> None:
-        button = self._advantage_button
-        button.setProperty("disadvantaged", disadvantaged)
-        if disadvantaged:
-            button.setIcon(_lucide_icon("trending-down", QColor(OPPONENT)))
-            button.setToolTip(tr(self._language, "disadvantage_tip"))
-            self._advantage_label.setText(tr(self._language, "disadvantage"))
-            self._advantage_label.setStyleSheet(f"color: {OPPONENT};")
-        else:
-            button.setIcon(_lucide_icon("trending-up", QColor(PLAYER)))
-            button.setToolTip(tr(self._language, "advantage_tip"))
-            self._advantage_label.setText(tr(self._language, "advantage"))
-            self._advantage_label.setStyleSheet(f"color: {PLAYER};")
-        button.style().unpolish(button)
-        button.style().polish(button)
+    def set_status(self, status: BattleStatus) -> None:
+        self._status = status
+        self._status_buttons[status].setChecked(True)
+        color = {
+            BattleStatus.PLAYER_ONE_ADVANTAGE: PLAYER,
+            BattleStatus.EVEN: NEUTRAL,
+            BattleStatus.PLAYER_TWO_ADVANTAGE: OPPONENT,
+        }[status]
+        icon = _lucide_icon(
+            "minus" if status == BattleStatus.EVEN else "trending-up", QColor(color)
+        )
+        pixmap = icon.pixmap(24, 24)
+        if status == BattleStatus.PLAYER_TWO_ADVANTAGE:
+            pixmap = pixmap.transformed(QTransform().scale(-1, 1))
+        self._status_icon.setPixmap(pixmap)
+        label_key = next(key for value, key, _ in self.OPTIONS if value == status)
+        self._status_label.setText(tr(self._language, label_key))
+        self._status_label.setStyleSheet(f"color: {color};")
 
 
 class _IndexWorker(QThread):
@@ -887,7 +929,6 @@ class MainWindow(QMainWindow):
         right_layout.addWidget(self._turn_state)
         right = QWidget()
         right.setLayout(right_layout)
-        right.setMinimumWidth(440)
         right.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
         self._splitter = QSplitter()

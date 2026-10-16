@@ -52,15 +52,21 @@ QPushButton[action="true"]:hover { border-color: #9c93ff; background: #151a30; }
 QPushButton[action="true"]:checked { border-color: #42b7ab; background: #143c3e; }
 QPushButton[action="true"]:checked:hover { background: #1a4a49; }
 QPushButton[action="true"]:focus { border: 2px solid #46e8f6; }
-QPushButton#advantageToggle {
-    border: 1px solid #317380; border-radius: 14px; background: #102a35; padding: 8px;
+QFrame#battleStatusOptions {
+    border: 1px solid #263448; border-radius: 14px; background: #0b1119;
 }
-QPushButton#advantageToggle:hover { border-color: #46e8f6; }
-QPushButton#advantageToggle[disadvantaged="true"] {
-    border-color: #7c303b; background: #301720;
+QPushButton[battleStatus] { background: transparent; border-color: transparent; }
+QPushButton[battleStatus]:hover { color: #edf4ff; background: #121d2c; }
+QPushButton[battleStatus="player_one_advantage"]:checked {
+    color: #46e8f6; border-color: #317380; background: #102a35;
 }
-QPushButton#advantageToggle[disadvantaged="true"]:hover { border-color: #e0181b; }
-QPushButton#advantageToggle:focus { border: 2px solid #46e8f6; }
+QPushButton[battleStatus="even"]:checked {
+    color: #94a3b8; border-color: #5c6a7f; background: #1f2835;
+}
+QPushButton[battleStatus="player_two_advantage"]:checked {
+    color: #e0181b; border-color: #7c303b; background: #301720;
+}
+QPushButton[battleStatus]:focus { border: 2px solid #46e8f6; }
 """
 
 

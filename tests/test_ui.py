@@ -13,6 +13,7 @@ from wuwatcg_assistant.recognition import RecognitionCandidate, RecognitionResul
 from wuwatcg_assistant.ui import (
     DEFAULT_UI_BASE_FONT_PT,
     UI_FONT_SCALE,
+    BattleStatus,
     BattleStatusCard,
     LifeCounter,
     MainWindow,
@@ -134,7 +135,7 @@ def test_language_menu_translates_interface_and_uses_official_rule_terms(qtbot: 
         "Switch",
         "Charge",
     ]
-    assert window._battle_status._advantage_label.text() == "Advantage"
+    assert window._battle_status._status_label.text() == "Battle is even"
 
     window._language_actions[Language.ZH_CN].trigger()
     assert window._life_counter._title.text() == "己方生命值"
@@ -143,7 +144,7 @@ def test_language_menu_translates_interface_and_uses_official_rule_terms(qtbot: 
         "切换",
         "充能",
     ]
-    assert window._battle_status._advantage_label.text() == "优势"
+    assert window._battle_status._status_label.text() == "战况均势"
 
     assert tr(Language.JA, "switch") == "切り替え"
     assert tr(Language.JA, "charge") == "チャージ"
@@ -200,7 +201,7 @@ def test_typography_roles_scale_from_one_base_size(qtbot: object) -> None:
     assert all(
         label.font().pointSizeF() == pytest.approx(9.5, abs=0.01) for label in panel._action_labels
     )
-    assert battle_status._advantage_label.font().pointSizeF() == pytest.approx(11.0, abs=0.01)
+    assert battle_status._status_label.font().pointSizeF() == pytest.approx(11.0, abs=0.01)
     assert UI_FONT_SCALE[UiFontRole.SECTION_TITLE][0] == 1.2
 
 
@@ -240,22 +241,48 @@ def test_turn_actions_toggle_and_reset_without_button_text(qtbot: object) -> Non
     assert panel.used_actions == frozenset()
 
 
-def test_advantage_toggle_is_colored_and_not_reset_with_turn_actions(qtbot: object) -> None:
+def test_battle_status_starts_even_and_selects_exactly_one_state(qtbot: object) -> None:
+    battle_status = BattleStatusCard()
+    assert battle_status.status == BattleStatus.EVEN
+    assert battle_status._status_label.text() == "戦況は互角"
+
+    for status in (
+        BattleStatus.PLAYER_ONE_ADVANTAGE,
+        BattleStatus.PLAYER_TWO_ADVANTAGE,
+        BattleStatus.EVEN,
+    ):
+        button = battle_status._status_buttons[status]
+        button.click()
+        assert battle_status.status == status
+        assert sum(option.isChecked() for option in battle_status._status_buttons.values()) == 1
+        assert button.isChecked()
+        # Selecting the current option again must not clear or advance the state.
+        button.click()
+        assert battle_status.status == status
+        assert button.isChecked()
+
+
+def test_battle_status_survives_turn_reset_and_language_changes(qtbot: object) -> None:
     panel = TurnStatePanel()
     battle_status = BattleStatusCard()
-
-    assert battle_status.is_disadvantaged is False
-    assert battle_status._advantage_label.text() == "優勢"
-    assert battle_status._advantage_button.text() == ""
-
-    battle_status._advantage_button.click()
-    assert battle_status.is_disadvantaged is True
-    assert battle_status._advantage_label.text() == "劣勢"
+    battle_status._status_buttons[BattleStatus.PLAYER_TWO_ADVANTAGE].click()
+    assert battle_status._status_label.text() == "PLAYER 2が優勢"
 
     panel._action_buttons["switch"].click()
     panel._reset_button.click()
     assert panel.used_actions == frozenset()
-    assert battle_status.is_disadvantaged is True
+    assert battle_status.status == BattleStatus.PLAYER_TWO_ADVANTAGE
+
+    battle_status.set_language(Language.EN)
+    assert battle_status.status == BattleStatus.PLAYER_TWO_ADVANTAGE
+    assert battle_status._status_label.text() == "PLAYER 2 is ahead"
+    assert battle_status._status_buttons[BattleStatus.PLAYER_TWO_ADVANTAGE].isChecked()
+    assert battle_status._status_buttons[BattleStatus.EVEN].text() == "Even"
+
+    battle_status.set_language(Language.ZH_CN)
+    assert battle_status._status_label.text() == "PLAYER 2占优"
+    battle_status._status_buttons[BattleStatus.EVEN].click()
+    assert battle_status._status_label.text() == "战况均势"
 
 
 def test_turn_action_status_follows_toggle_language_change_and_reset(qtbot: object) -> None:
