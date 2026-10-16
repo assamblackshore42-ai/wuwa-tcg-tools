@@ -50,6 +50,7 @@ class MotionDetector:
         self._previous: Image | None = None
         self._baseline: Image | None = None
         self._last_motion = 0.0
+        self._armed = False
         self.revision = 0
 
     def update(self, frame: Image, now: float) -> MotionObservation:
@@ -76,13 +77,18 @@ class MotionDetector:
         if now - self._last_motion < self.settle_seconds:
             return MotionObservation("settling")
 
+        if not self._armed:
+            self._baseline = gray.copy()
+            self._armed = True
+            return MotionObservation("watching")
+
         assert self._baseline is not None
         difference = (cv2.absdiff(gray, self._baseline) > 24).astype(np.uint8) * 255
         ratio = float(np.count_nonzero(difference) / difference.size)
         if ratio > 0.65:
             return MotionObservation("recalibrate", changed_ratio=ratio)
-        difference = cv2.morphologyEx(difference, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
-        contours, _ = cv2.findContours(difference, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        closed = cv2.morphologyEx(difference, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+        contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         boxes: list[Polygon] = []
         short, long = self.calibration.card_size
         for contour in sorted(contours, key=cv2.contourArea, reverse=True):
@@ -97,8 +103,15 @@ class MotionDetector:
             top, bottom = max(0.0, cy - half_h), min(float(height), cy + half_h)
             box: Polygon = ((left, top), (right, top), (right, bottom), (left, bottom))
             # Merge overlapping proposals to avoid repeating one fragmented card.
-            if any(_overlaps(box, existing) for existing in boxes):
-                continue
+            remaining = boxes.copy()
+            for existing in remaining:
+                if _overlaps(box, existing):
+                    left = min(box[0][0], existing[0][0])
+                    top = min(box[0][1], existing[0][1])
+                    right = max(box[2][0], existing[2][0])
+                    bottom = max(box[2][1], existing[2][1])
+                    box = ((left, top), (right, top), (right, bottom), (left, bottom))
+                    boxes.remove(existing)
             boxes.append(box)
         self._baseline = gray.copy()
         return MotionObservation("changed" if boxes else "watching", tuple(boxes), ratio)

@@ -26,6 +26,7 @@ def test_placement_survives_stillness_and_emits_once() -> None:
     placed = empty.copy()
     cv2.rectangle(placed, (80, 60), (140, 150), (180, 180, 180), -1)
     detector.update(empty, 0)
+    detector.update(empty, 0.6)
     assert detector.update(placed, 1).state == "moving"
     assert detector.update(placed, 1.2).state == "settling"
     result = detector.update(placed, 1.6)
@@ -43,6 +44,7 @@ def test_passing_hand_without_remaining_change_is_ignored() -> None:
     hand = empty.copy()
     hand[20:130, 20:230] = 160
     detector.update(empty, 0)
+    detector.update(empty, 0.6)
     detector.update(hand, 1)
     detector.update(empty, 1.2)
     assert detector.update(empty, 2).regions == ()
@@ -51,6 +53,7 @@ def test_passing_hand_without_remaining_change_is_ignored() -> None:
 def test_global_change_and_resolution_change_require_recalibration() -> None:
     detector = MotionDetector(CardCalibration.from_polygon(CARD, (320, 240)))
     detector.update(board(), 0)
+    detector.update(board(), 0.6)
     bright = np.full_like(board(), 200)
     detector.update(bright, 1)
     assert detector.update(bright, 2).state == "recalibrate"
