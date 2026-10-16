@@ -235,14 +235,20 @@ def test_typography_roles_scale_from_one_base_size(qtbot: object) -> None:
     assert UI_FONT_SCALE[UiFontRole.SECTION_TITLE][0] == 1.2
 
 
-def test_player_state_row_places_battle_status_to_right_of_life(qtbot: object) -> None:
+def test_player_state_row_places_battle_status_below_life(qtbot: object) -> None:
     window = MainWindow(CardCatalog(cards=()), build_index=False)
     row_layout = window._player_state_row.layout()
 
     assert row_layout.itemAt(0).widget() is window._life_counter
     assert row_layout.itemAt(1).widget() is window._battle_status
+    window.show()
+    QApplication.processEvents()
+    assert window._battle_status.y() >= window._life_counter.geometry().bottom() + 8
+    assert window._life_counter.height() == window._life_counter.sizeHint().height()
+    assert window._battle_status.height() == window._battle_status.sizeHint().height()
     assert window._life_counter._title.font().pointSizeF() == pytest.approx(13.5, abs=0.01)
     assert DEFAULT_UI_BASE_FONT_PT == 11.25
+    window.close()
 
 
 def test_battle_status_contents_are_centered_in_card(qtbot: object) -> None:
