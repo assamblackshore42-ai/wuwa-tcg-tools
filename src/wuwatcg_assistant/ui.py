@@ -51,6 +51,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSpinBox,
     QSplitter,
+    QStackedWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -1184,11 +1185,15 @@ class MainWindow(QMainWindow):
             + "QFrame#recognitionSetup { border: 1px solid #263448; border-radius: 10px; }"
         )
         setup = QVBoxLayout(self._setup_panel)
+        setup.setContentsMargins(24, 24, 24, 24)
+        setup.setSpacing(14)
+        setup.addStretch()
         self._setup_title = QLabel()
         _apply_ui_font(self._setup_title, DEFAULT_UI_BASE_FONT_PT, UiFontRole.EMPHASIS)
         setup.addWidget(self._setup_title)
         self._setup_instruction = QLabel()
         self._setup_instruction.setWordWrap(True)
+        _apply_ui_font(self._setup_instruction, DEFAULT_UI_BASE_FONT_PT, UiFontRole.BODY)
         setup.addWidget(self._setup_instruction)
         self._size_status = QLabel()
         self._size_status.setWordWrap(True)
@@ -1198,16 +1203,23 @@ class MainWindow(QMainWindow):
         back_row.addWidget(self._back_status, 1)
         setup.addLayout(back_row)
         self._confirm_back_button = QPushButton()
+        self._confirm_back_button.setMinimumHeight(38)
+        self._confirm_back_button.setStyleSheet(
+            "QPushButton:enabled { color: #46e8f6; border-color: #46e8f6; background: #102a35; }"
+        )
         self._confirm_back_button.clicked.connect(self._confirm_setup_back)
         setup.addWidget(self._confirm_back_button)
-        left_layout.addWidget(self._setup_panel)
+        setup.addStretch()
         left_layout.addWidget(self._auto_status)
         left_layout.addWidget(self._status)
         left = QWidget()
         left.setLayout(left_layout)
 
         right_layout = QVBoxLayout()
-        right_layout.addWidget(self._card_image, 1)
+        self._image_area = QStackedWidget()
+        self._image_area.addWidget(self._card_image)
+        self._image_area.addWidget(self._setup_panel)
+        right_layout.addWidget(self._image_area, 1)
         candidate_layout = QHBoxLayout()
         self._candidate_label = QLabel()
         candidate_layout.addWidget(self._candidate_label)
@@ -1653,6 +1665,9 @@ class MainWindow(QMainWindow):
 
     def _update_setup_status(self) -> None:
         stage = self._setup.stage if self._setup is not None else None
+        registering = self._calibration is None and stage != SetupStage.READY
+        self._image_area.setCurrentWidget(self._setup_panel if registering else self._card_image)
+        self._auto_status.setVisible(not registering)
         calibration = self._setup.calibration if self._setup is not None else self._calibration
         key = "guided_wait_camera" if stage is None else "guided_" + stage.value
         self._setup_title.setText(tr(self._language, key))

@@ -69,6 +69,9 @@ def front_step(window, scene):
 def test_front_is_automatic_but_back_requires_confirmation(window, scene):
     front, back, result = scene
     assert not window.findChildren(QDialog)
+    assert window._image_area.currentWidget() is window._setup_panel
+    assert window._setup_panel.parentWidget() is window._image_area
+    assert not window._auto_status.isVisible()
     assert window._confirm_back_button in window._setup_panel.findChildren(QPushButton)
     assert window._confirm_back_button.isHidden()
     assert not window._auto_mode.isEnabled()
@@ -95,16 +98,59 @@ def test_front_is_automatic_but_back_requires_confirmation(window, scene):
     assert window._back_pattern is None
     window._confirm_back_button.click()
     assert window._setup.stage == SetupStage.READY
+    assert window._image_area.currentWidget() is window._card_image
     assert window._confirm_back_button.isHidden()
     assert not window._video._setup_active
     assert window._video.card_zones_visible
     assert window._calibration.card_size == (150, 210)
     assert window._back_pattern.mode == CardBackMode.SOLID
+    assert np.array_equal(window._back_pattern.image, back[135:345, 245:395])
     assert not window._back_preview.pixmap().isNull()
     assert window._auto_mode.isEnabled()
     assert window._auto_mode.currentIndex() == 2
     assert window._baseline_button.isEnabled()
     assert window._motion.back_pattern is window._back_pattern
+
+
+def test_capture_failure_keeps_frame_and_confirmation_available_for_retry(window, scene):
+    front_step(window, scene)
+    _, back, _ = scene
+    feed(window, back, 2, EMPTY)
+    setup = window._setup
+    region = setup.back_capture_region
+    with patch.object(setup, "capture_back", side_effect=ValueError("test failure")):
+        window._confirm_back_button.click()
+    assert window._setup.stage == SetupStage.BACK
+    assert window._back_pattern is None
+    assert window._confirm_back_button.isEnabled()
+    assert "取得できません" in window._setup_instruction.text()
+    assert window._video._analysis_region == region
+    window._confirm_back_button.click()
+    assert window._setup.stage == SetupStage.READY
+    pattern = window._back_pattern
+    window._confirm_back_button.click()
+    assert window._back_pattern is pattern
+
+
+@pytest.mark.parametrize("change", ["stop", "error", "resolution", "reconnect"])
+def test_camera_changes_disable_pending_back_confirmation(window, scene, change):
+    front_step(window, scene)
+    feed(window, scene[1], 2, EMPTY)
+    assert window._confirm_back_button.isEnabled()
+    if change == "stop":
+        window._stop_camera()
+    elif change == "error":
+        window._on_camera_error("Disconnected")
+    elif change == "reconnect":
+        window._on_camera_opened("")
+    else:
+        feed(window, np.zeros((720, 1280, 3), np.uint8), 3, EMPTY)
+    assert window._confirm_back_button.isHidden()
+    assert not window._confirm_back_button.isEnabled()
+    window._confirm_setup_back()
+    assert window._back_pattern is None
+    assert window._calibration is None
+    assert not window._auto_mode.isEnabled()
 
 
 def test_clicks_and_drags_do_not_interrupt_mandatory_registration(window, scene):
