@@ -45,7 +45,7 @@ class MotionDetector:
     candidate boxes so camera/lighting failure cases can be tested manually.
     """
 
-    def __init__(self, calibration: CardCalibration, settle_seconds: float = 0.45) -> None:
+    def __init__(self, calibration: CardCalibration, settle_seconds: float = 0.25) -> None:
         self.calibration = calibration
         self.settle_seconds = settle_seconds
         self._previous: Image | None = None

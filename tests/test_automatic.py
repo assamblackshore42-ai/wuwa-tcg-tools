@@ -28,8 +28,8 @@ def test_placement_survives_stillness_and_emits_once() -> None:
     detector.update(empty, 0)
     detector.update(empty, 0.6)
     assert detector.update(placed, 1).state == "moving"
-    assert detector.update(placed, 1.2).state == "settling"
-    result = detector.update(placed, 1.6)
+    assert detector.update(placed, 1.24).state == "settling"
+    result = detector.update(placed, 1.25)
     assert result.state == "changed"
     assert len(result.regions) == 1
     region = result.regions[0]

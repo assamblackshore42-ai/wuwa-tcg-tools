@@ -1206,7 +1206,7 @@ class MainWindow(QMainWindow):
         if self._motion is None or self._auto_mode.currentIndex() == 0:
             return
         now = time.monotonic()
-        if now - self._motion_tick < 0.1:
+        if now - self._motion_tick < 0.05:
             return
         self._motion_tick = now
         observation = self._motion.update(frame, now)
