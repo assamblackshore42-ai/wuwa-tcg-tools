@@ -247,5 +247,8 @@ def _card_shaped_change(contour: Image, card_size: tuple[float, float], scale: f
     area = cv2.contourArea(contour)
     if rectangle_area <= 0 or area / rectangle_area < 0.7:
         return False
-    outline = cv2.approxPolyDP(contour, cv2.arcLength(contour, True) * 0.025, True)
+    # Shadows and similarly colored artwork can notch the difference outline.
+    # Keep the original fill ratio above, but judge corners on its outer hull.
+    hull = cv2.convexHull(contour)
+    outline = cv2.approxPolyDP(hull, cv2.arcLength(hull, True) * 0.025, True)
     return 4 <= len(outline) <= 6

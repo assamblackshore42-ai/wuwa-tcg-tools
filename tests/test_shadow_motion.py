@@ -85,7 +85,8 @@ def test_broad_lighting_change_does_not_clear_calibration():
     assert detector.region_revision(CARD) == 0
 
 
-def test_real_card_is_confirmed_while_shadows_move_across_it(qtbot):
+@pytest.mark.parametrize("background", [35, 120, 180])
+def test_real_card_is_confirmed_while_shadows_move_across_it(qtbot, background):
     catalog = CardCatalog.load(Path(__file__).resolve().parents[1] / "assets" / "cards")
     first = catalog.by_code("BP01-050")
     second = catalog.by_code("BP01-049")
@@ -93,7 +94,7 @@ def test_real_card_is_confirmed_while_shadows_move_across_it(qtbot):
     engine.build_index()
     image = decode_image(first.variants[0].image_path)
     height = round(image.shape[0] * 150 / image.shape[1])
-    before = np.full((480, 800, 3), 180, dtype=np.uint8)
+    before = np.full((480, 800, 3), background, dtype=np.uint8)
     before[100 : 100 + height, 40:190] = cv2.resize(image, (150, height))
     after = before.copy()
     after[100 : 100 + height, 500:650] = cv2.resize(
