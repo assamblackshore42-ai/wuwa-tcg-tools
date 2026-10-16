@@ -176,3 +176,18 @@ def test_motion_inside_card_changes_its_revision_and_restarts_its_settle_time() 
     assert detector.region_revision(CARD) > version
     assert detector.update(moved, 1.3).regions == ()
     assert detector.update(moved, 1.46).regions
+
+
+def test_original_changes_stay_separate_when_only_their_neighborhoods_overlap() -> None:
+    before = board()
+    after = before.copy()
+    after[60:150, 40:100] = (120, 180, 220)
+    after[60:150, 115:175] = (180, 220, 120)
+    result = settled_change(before, after)
+    assert len(result.proposals) == 2
+    first, second = sorted(result.proposals, key=lambda p: np.mean(p.change_region, axis=0)[0])
+    assert max(p[0] for p in first.change_region) < min(p[0] for p in second.change_region)
+    assert max(p[0] for p in first.still_region) > min(p[0] for p in second.still_region)
+    assert cv2.contourArea(np.array(first.change_region, np.float32)) < cv2.contourArea(
+        np.array(first.still_region, np.float32)
+    )

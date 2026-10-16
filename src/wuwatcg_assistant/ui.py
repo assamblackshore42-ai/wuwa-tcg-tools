@@ -57,7 +57,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .automatic import CardCalibration, MotionDetector
+from .automatic import CardCalibration, MotionDetector, MotionProposal
 from .camera import CameraController
 from .card_back import CardBackPattern, extract_fixed_card, fixed_card_polygon
 from .catalog import CardCatalog
@@ -961,6 +961,8 @@ class MainWindow(QMainWindow):
         self._motion_tick = 0.0
         self._auto_job: tuple[int, MotionDetector, Polygon, int] | None = None
         self._auto_regions: list[Polygon] = []
+        self._auto_proposals: dict[Polygon, MotionProposal] = {}
+        self._motion_outlines: list[MotionProposal] = []
         self._auto_region_revisions: dict[Polygon, int] = {}
         self._auto_change_mask: Image | None = None
         self._auto_attempts = 0
@@ -1331,12 +1333,16 @@ class MainWindow(QMainWindow):
             self._set_auto_status("auto_recalibrate")
             return
         self._discard_changed_auto_regions()
-        outlines = tuple(
-            region for region in self._video.motion_regions if self._motion.is_region_still(region)
+        self._motion_outlines = [
+            proposal
+            for proposal in self._motion_outlines
+            if self._motion.is_region_still(proposal.still_region)
+        ]
+        self._motion_outlines = (self._motion_outlines + list(observation.proposals))[-8:]
+        self._video.set_motion_regions(
+            tuple(proposal.recognition_regions[0] for proposal in self._motion_outlines)
         )
-        self._video.set_motion_regions(outlines)
         if observation.regions:
-            self._video.set_motion_regions((outlines + observation.regions)[-8:])
             self._set_auto_status(
                 "auto_changed",
                 count=len(observation.regions),
@@ -1355,11 +1361,13 @@ class MainWindow(QMainWindow):
                         if self._auto_change_mask is None
                         else cv2.bitwise_or(self._auto_change_mask, observation.change_mask)
                     )
-                for region in observation.regions:
+                for proposal in observation.proposals:
+                    region = proposal.still_region
                     if len(self._auto_regions) >= 8:
                         break
                     if region not in self._auto_regions:
                         self._auto_regions.append(region)
+                        self._auto_proposals[region] = proposal
                         self._auto_region_revisions[region] = self._motion.region_revision(region)
         elif observation.state in ("moving", "settling") and not self._auto_regions:
             self._set_auto_status("auto_" + observation.state)
@@ -1380,6 +1388,11 @@ class MainWindow(QMainWindow):
         self._auto_region_revisions = {
             region: version
             for region, version in self._auto_region_revisions.items()
+            if region in self._auto_regions
+        }
+        self._auto_proposals = {
+            region: proposal
+            for region, proposal in self._auto_proposals.items()
             if region in self._auto_regions
         }
         if first is not None and (not self._auto_regions or self._auto_regions[0] != first):
@@ -1405,6 +1418,8 @@ class MainWindow(QMainWindow):
         self._request_id += 1
         self._thread_pool.clear()
         self._auto_regions.clear()
+        self._auto_proposals.clear()
+        self._motion_outlines.clear()
         self._auto_region_revisions.clear()
         self._auto_change_mask = None
         self._auto_found.clear()
@@ -1533,7 +1548,9 @@ class MainWindow(QMainWindow):
             self._auto_found.append(candidate)
             self._auto_found_revisions[candidate.polygon] = (job[2], job[3])
         if same or self._auto_attempts >= 3:
-            self._auto_region_revisions.pop(self._auto_regions.pop(0), None)
+            finished = self._auto_regions.pop(0)
+            self._auto_region_revisions.pop(finished, None)
+            self._auto_proposals.pop(finished, None)
             self._auto_attempts = 0
             self._auto_previous = None
         self._auto_next_attempt = time.monotonic() + 0.2

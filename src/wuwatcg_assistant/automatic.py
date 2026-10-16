@@ -32,11 +32,19 @@ class CardCalibration:
 
 
 @dataclass(frozen=True, slots=True)
+class MotionProposal:
+    change_region: Polygon
+    still_region: Polygon
+    recognition_regions: tuple[Polygon, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class MotionObservation:
     state: str
     regions: tuple[Polygon, ...] = ()
     changed_ratio: float = 0.0
     change_mask: Image | None = None
+    proposals: tuple[MotionProposal, ...] = ()
 
 
 class MotionDetector:
@@ -129,7 +137,7 @@ class MotionDetector:
         difference[shadow] = 0
         closed = cv2.morphologyEx(difference, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
         contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        boxes: list[Polygon] = []
+        proposals: list[MotionProposal] = []
         protected = np.zeros(gray.shape, dtype=bool)
         for region in self._back_regions.copy():
             if np.count_nonzero(difference[self._slices(region)]) < max(8, card_area * 0.03):
@@ -141,7 +149,7 @@ class MotionDetector:
                 continue
             # A known back changed to something else. Its existing footprint
             # supplies the proposal even if only the interior artwork changed.
-            boxes.append(region)
+            proposals.append(MotionProposal(region, region, (region,)))
             self._back_regions.remove(region)
         short, long = self.calibration.card_size
         for contour in sorted(contours, key=cv2.contourArea, reverse=True):
@@ -162,34 +170,30 @@ class MotionDetector:
                 continue
             if not _card_shaped_change(contour, self.calibration.card_size, scale):
                 continue
+            change_region: Polygon = tuple(
+                (float(point[0] / scale), float(point[1] / scale))
+                for point in cv2.boxPoints(cv2.minAreaRect(contour))
+            )  # type: ignore[assignment]
+            if any(_same_change(change_region, existing.change_region) for existing in proposals):
+                continue
             if self.back_pattern is not None and self.back_pattern.matches(frame, box):
                 # Still refresh this area's background below: a later flip
                 # must be compared to the back, not to the old empty table.
                 if not any(_overlaps(box, known) for known in self._back_regions):
                     self._back_regions.append(box)
                 continue
-            # Merge overlapping proposals to avoid repeating one fragmented card.
-            remaining = boxes.copy()
-            for existing in remaining:
-                if _overlaps(box, existing):
-                    left = min(box[0][0], existing[0][0])
-                    top = min(box[0][1], existing[0][1])
-                    right = max(box[2][0], existing[2][0])
-                    bottom = max(box[2][1], existing[2][1])
-                    box = ((left, top), (right, top), (right, bottom), (left, bottom))
-                    boxes.remove(existing)
-            boxes.append(box)
-        stable_boxes: list[Polygon] = []
-        for box in boxes:
-            if self.is_region_still(box):
-                stable_boxes.append(box)
-            else:
-                protected[self._slices(box)] = True
+            # Expanded neighborhoods may overlap even for different cards.
+            # Preserve their source changes instead of merging the neighborhoods.
+            proposals.append(MotionProposal(change_region, box, (box,)))
         refresh = settled & ~protected
         self._baseline[refresh] = smoothed[refresh]
         state = "moving" if has_motion else "settling" if not bool(settled.all()) else "watching"
         return MotionObservation(
-            "changed" if stable_boxes else state, tuple(stable_boxes), ratio, difference
+            "changed" if proposals else state,
+            tuple(proposal.recognition_regions[0] for proposal in proposals),
+            ratio,
+            difference,
+            tuple(proposals),
         )
 
 
@@ -200,6 +204,14 @@ def _overlaps(first: Polygon, second: Polygon) -> bool:
         and first[0][1] < second[2][1]
         and second[0][1] < first[2][1]
     )
+
+
+def _same_change(first: Polygon, second: Polygon) -> bool:
+    first_points = np.asarray(first, dtype=np.float32)
+    second_points = np.asarray(second, dtype=np.float32)
+    smaller = min(abs(cv2.contourArea(first_points)), abs(cv2.contourArea(second_points)))
+    overlap, _ = cv2.intersectConvexConvex(first_points, second_points)
+    return bool(smaller > 0 and overlap / smaller >= 0.8)
 
 
 def _illumination_residual(before: Image, after: Image, sigma: float) -> tuple[Image, Image]:
