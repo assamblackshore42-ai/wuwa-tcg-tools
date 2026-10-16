@@ -89,7 +89,17 @@ class CardBackPattern:
         except np.linalg.LinAlgError:
             return False
         aligned = cv2.warpPerspective(gray, inverse, (width, height))
-        return float(cv2.matchTemplate(aligned, self._gray, cv2.TM_CCOEFF_NORMED)[0, 0]) >= 0.85
+        full_score = float(cv2.matchTemplate(aligned, self._gray, cv2.TM_CCOEFF_NORMED)[0, 0])
+        if full_score >= 0.85:
+            return True
+        # Rotating/warping a photographed border introduces resampling errors.
+        # Permit those only when the interior still matches very clearly.
+        mx, my = max(1, width // 20), max(1, height // 20)
+        interior = self._gray[my:-my, mx:-mx]
+        if full_score < 0.7 or float(interior.std()) < 5:
+            return False
+        score = cv2.matchTemplate(aligned[my:-my, mx:-mx], interior, cv2.TM_CCOEFF_NORMED)
+        return float(score[0, 0]) >= 0.9
 
     def _template_match(self, gray: Image, center: tuple[float, float]) -> bool:
         # Also support small references with too few SIFT features. Only clear,
