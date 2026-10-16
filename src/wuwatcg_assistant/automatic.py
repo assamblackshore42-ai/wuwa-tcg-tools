@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from .card_back import CardBackPattern
 from .recognition import Image, Polygon, is_plausible_card_polygon, polygon_dimensions
 
 
@@ -41,9 +42,17 @@ class MotionObservation:
 class MotionDetector:
     """Keep each pre-motion area until its card-sized neighborhood settles."""
 
-    def __init__(self, calibration: CardCalibration, settle_seconds: float = 0.25) -> None:
+    def __init__(
+        self,
+        calibration: CardCalibration,
+        settle_seconds: float = 0.25,
+        back_pattern: CardBackPattern | None = None,
+        known_backs: tuple[Polygon, ...] = (),
+    ) -> None:
         self.calibration = calibration
         self.settle_seconds = settle_seconds
+        self.back_pattern = back_pattern
+        self._back_regions = list(known_backs)
         self._previous: Image | None = None
         self._baseline: Image | None = None
         self._last_motion: Image | None = None
@@ -81,6 +90,11 @@ class MotionDetector:
         smoothed = cv2.GaussianBlur(small, (5, 5), 0)
         gray = cv2.cvtColor(smoothed, cv2.COLOR_BGR2GRAY)
         if self._previous is None:
+            self._back_regions = [
+                region
+                for region in self._back_regions
+                if self.back_pattern is not None and self.back_pattern.matches(frame, region)
+            ]
             self._baseline = smoothed.copy()
             self._previous = gray
             self._last_motion = np.full(gray.shape, now, dtype=np.float64)
@@ -113,6 +127,18 @@ class MotionDetector:
         contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         boxes: list[Polygon] = []
         protected = np.zeros(gray.shape, dtype=bool)
+        for region in self._back_regions.copy():
+            if np.count_nonzero(difference[self._slices(region)]) < max(8, card_area * 0.03):
+                continue
+            if not self.is_region_still(region):
+                protected[self._slices(region)] = True
+                continue
+            if self.back_pattern is not None and self.back_pattern.matches(frame, region):
+                continue
+            # A known back changed to something else. Its existing footprint
+            # supplies the proposal even if only the interior artwork changed.
+            boxes.append(region)
+            self._back_regions.remove(region)
         short, long = self.calibration.card_size
         for contour in sorted(contours, key=cv2.contourArea, reverse=True):
             if cv2.contourArea(contour) < max(12, card_area * 0.06):
@@ -131,6 +157,12 @@ class MotionDetector:
                 protected[self._slices(box)] = True
                 continue
             if not _card_shaped_change(contour, self.calibration.card_size, scale):
+                continue
+            if self.back_pattern is not None and self.back_pattern.matches(frame, box):
+                # Still refresh this area's background below: a later flip
+                # must be compared to the back, not to the old empty table.
+                if not any(_overlaps(box, known) for known in self._back_regions):
+                    self._back_regions.append(box)
                 continue
             # Merge overlapping proposals to avoid repeating one fragmented card.
             remaining = boxes.copy()

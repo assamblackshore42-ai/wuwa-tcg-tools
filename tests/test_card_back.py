@@ -1,0 +1,66 @@
+import cv2
+import numpy as np
+import pytest
+
+from wuwatcg_assistant.automatic import CardCalibration, MotionDetector
+from wuwatcg_assistant.card_back import CardBackPattern
+
+
+def back_image(seed=4):
+    image = np.random.default_rng(seed).integers(50, 240, (150, 100, 3), dtype=np.uint8)
+    image = cv2.GaussianBlur(image, (5, 5), 0)
+    cv2.rectangle(image, (1, 1), (98, 148), (230, 220, 200), 3)
+    cv2.putText(image, "BACK", (5, 80), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (20, 30, 50), 2)
+    return image
+
+
+@pytest.mark.parametrize("turns", [0, 1, 2, 3])
+def test_back_matches_in_padded_region_with_rotation(turns):
+    sample = back_image()
+    pattern = CardBackPattern(sample, (100, 150))
+    rotated = np.rot90(sample, turns).copy()
+    height, width = rotated.shape[:2]
+    frame = np.full((300, 400, 3), 30, dtype=np.uint8)
+    frame[
+        150 - height // 2 : 150 - height // 2 + height, 200 - width // 2 : 200 - width // 2 + width
+    ] = rotated
+    region = ((100.0, 50.0), (300.0, 50.0), (300.0, 250.0), (100.0, 250.0))
+    assert pattern.matches(frame, region)
+
+
+def test_wrong_size_and_blank_reference_are_rejected():
+    with pytest.raises(ValueError):
+        CardBackPattern(back_image(), (40, 60))
+    with pytest.raises(ValueError):
+        CardBackPattern(np.zeros((150, 100, 3), np.uint8), (100, 150))
+
+
+def test_neighboring_back_does_not_hide_a_face_in_the_same_roi():
+    pattern = CardBackPattern(back_image(), (100, 150))
+    frame = np.full((300, 500, 3), 30, dtype=np.uint8)
+    frame[75:225, 50:150] = back_image()
+    frame[75:225, 210:310] = back_image(30)
+    region = ((30.0, 50.0), (490.0, 50.0), (490.0, 250.0), (30.0, 250.0))
+    assert not pattern.matches(frame, region)
+
+
+def test_back_is_background_but_flipping_at_same_position_triggers_detection():
+    sample = back_image()
+    pattern = CardBackPattern(sample, (100, 150))
+    polygon = ((150.0, 75.0), (250.0, 75.0), (250.0, 225.0), (150.0, 225.0))
+    calibration = CardCalibration.from_polygon(polygon, (400, 300))
+    detector = MotionDetector(calibration, back_pattern=pattern)
+    empty = np.full((300, 400, 3), 30, dtype=np.uint8)
+    detector.update(empty, 0)
+    detector.update(empty, 0.3)
+    face_down = empty.copy()
+    face_down[75:225, 150:250] = sample
+    detector.update(face_down, 1)
+    assert detector.update(face_down, 1.3).regions == ()
+    assert detector.update(face_down, 1.6).regions == ()
+    face_up = empty.copy()
+    face_up[75:225, 150:250] = (220, 230, 240)
+    cv2.circle(face_up, (200, 150), 25, (20, 30, 40), -1)
+    detector.update(face_up, 2)
+    assert len(detector.update(face_up, 2.3).regions) == 1
+    assert detector.update(face_up, 2.6).regions == ()
