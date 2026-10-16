@@ -989,6 +989,56 @@ class _RecognitionTask(QRunnable):
         self.signals.completed.emit(self._request_id, result)
 
 
+class RegistrationSteps(QWidget):
+    """Keep the active and completed registration steps visible together."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+        self._badges: list[QLabel] = []
+        self._labels: list[QLabel] = []
+        for index in range(2):
+            if index:
+                line = QFrame()
+                line.setFixedHeight(1)
+                line.setMinimumWidth(12)
+                line.setStyleSheet("background: #334155; border: none;")
+                row.addWidget(line, 1)
+            badge = QLabel(str(index + 1))
+            badge.setFixedSize(32, 32)
+            badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            _apply_ui_font(badge, DEFAULT_UI_BASE_FONT_PT, UiFontRole.EMPHASIS)
+            label = QLabel()
+            _apply_ui_font(label, DEFAULT_UI_BASE_FONT_PT, UiFontRole.LABEL)
+            self._badges.append(badge)
+            self._labels.append(label)
+            row.addWidget(badge)
+            row.addWidget(label)
+
+    def set_stage(self, stage: SetupStage | None, language: Language) -> None:
+        current = {None: -1, SetupStage.FRONT: 0, SetupStage.BACK: 1, SetupStage.READY: 2}[stage]
+        names = (tr(language, "guided_step_card"), tr(language, "guided_step_back"))
+        for index, (badge, label, name) in enumerate(
+            zip(self._badges, self._labels, names, strict=True)
+        ):
+            completed = index < current
+            active = index == current
+            color = PLAYER if active or completed else "#64748b"
+            badge.setText("✓" if completed else str(index + 1))
+            badge.setStyleSheet(
+                f"color: {color}; border: 2px solid {color}; border-radius: 16px;"
+                f"background: {'#102a35' if active else 'transparent'};"
+            )
+            label.setText(name)
+            label_color = PLAYER if active else NEUTRAL if completed else "#64748b"
+            label.setStyleSheet(f"color: {label_color};")
+        # Screen readers receive the same sequence and completion information.
+        self.setAccessibleName(tr(language, "guided_progress", current=max(1, min(2, current + 1))))
+
+
 class MainWindow(QMainWindow):
     def __init__(
         self,
@@ -1188,6 +1238,8 @@ class MainWindow(QMainWindow):
         setup.setContentsMargins(24, 24, 24, 24)
         setup.setSpacing(14)
         setup.addStretch()
+        self._setup_steps = RegistrationSteps()
+        setup.addWidget(self._setup_steps)
         self._setup_title = QLabel()
         _apply_ui_font(self._setup_title, DEFAULT_UI_BASE_FONT_PT, UiFontRole.EMPHASIS)
         setup.addWidget(self._setup_title)
@@ -1665,6 +1717,7 @@ class MainWindow(QMainWindow):
 
     def _update_setup_status(self) -> None:
         stage = self._setup.stage if self._setup is not None else None
+        self._setup_steps.set_stage(stage, self._language)
         registering = self._calibration is None and stage != SetupStage.READY
         self._image_area.setCurrentWidget(self._setup_panel if registering else self._card_image)
         self._auto_status.setVisible(not registering)

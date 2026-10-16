@@ -12,6 +12,9 @@ class Language(StrEnum):
 
 TRANSLATIONS: dict[Language, dict[str, str]] = {
     Language.JA: {
+        "guided_step_card": "カード登録",
+        "guided_step_back": "裏面登録",
+        "guided_progress": "登録手順：{current} / 2",
         "guided_back_confirm": "裏面確定",
         "guided_back_capture_error": (
             "取得できませんでした。カード全体が枠内に収まっているか確認し、もう一度「裏面確定」を押してください。"
@@ -134,6 +137,9 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "p2_advantage_short": "P2 優勢",
     },
     Language.EN: {
+        "guided_step_card": "Card",
+        "guided_step_back": "Card back",
+        "guided_progress": "Registration step {current} of 2",
         "guided_back_confirm": "Confirm card back",
         "guided_back_capture_error": (
             "Capture failed. Check that the complete card is inside the frame and confirm again."
@@ -257,6 +263,9 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "p2_advantage_short": "P2 Ahead",
     },
     Language.ZH_CN: {
+        "guided_step_card": "登记卡牌",
+        "guided_step_back": "登记卡背",
+        "guided_progress": "登记步骤：{current} / 2",
         "guided_back_confirm": "确认卡背",
         "guided_back_capture_error": ("获取失败。请确认完整卡牌位于框内，然后再次点击“确认卡背”。"),
         "guided_wait_camera": "请启动摄像头，开始登记",

@@ -66,6 +66,29 @@ def front_step(window, scene):
     assert window._setup.stage == SetupStage.BACK
 
 
+def test_step_guide_tracks_completion_language_and_camera_restart(window, scene):
+    front, back, result = scene
+    window._index_ready = True
+    feed(window, front, 0, result)
+    steps = window._setup_steps
+    assert [badge.text() for badge in steps._badges] == ["1", "2"]
+    assert "1 / 2" in steps.accessibleName()
+    for now in (1.0, 1.7):
+        feed(window, front, now, result)
+    assert [badge.text() for badge in steps._badges] == ["✓", "2"]
+    assert "2 / 2" in steps.accessibleName()
+    window.set_language(Language.EN)
+    assert [label.text() for label in steps._labels] == ["Card", "Card back"]
+    assert steps.accessibleName() == "Registration step 2 of 2"
+    feed(window, back, 2, EMPTY)
+    window._confirm_back_button.click()
+    assert [badge.text() for badge in steps._badges] == ["✓", "✓"]
+    assert steps.accessibleName() == "Registration step 2 of 2"
+    window._stop_camera()
+    assert [badge.text() for badge in steps._badges] == ["1", "2"]
+    assert window._image_area.currentWidget() is window._setup_panel
+
+
 def test_front_is_automatic_but_back_requires_confirmation(window, scene):
     front, back, result = scene
     assert not window.findChildren(QDialog)
