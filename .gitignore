@@ -1,4 +1,6 @@
 .venv/
+.cache/
+experiments/
 node_modules/
 .pnpm-store/
 *.tsbuildinfo
