@@ -219,6 +219,8 @@ def test_simultaneous_cards_prompt_once_then_new_placement_wins(calibrated_windo
     assert window._candidate_selector.currentIndex() == -1
     complete(window, 0.5, two)
     assert window._candidate_selector.currentIndex() == -1
+    window._candidate_selector.setCurrentIndex(1)
+    assert window._auto_status_key == "auto_confirmed"
     third = replace(other, card=replace(other.card, code="TEST-003"))
     complete(window, 0.75, RecognitionResult((CANDIDATE, third), 10, True))
     complete(window, 1, RecognitionResult((CANDIDATE, third), 10, True))

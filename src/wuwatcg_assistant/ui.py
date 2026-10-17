@@ -2068,6 +2068,8 @@ class MainWindow(QMainWindow):
         pixmap = QPixmap(str(candidate.reference_path))
         self._card_image.set_source_pixmap(pixmap)
         self._video.set_selection(None, candidate.polygon)
+        if self._auto_status_key == "auto_multiple":
+            self._set_auto_status("auto_confirmed")
 
     def _clear_result(self) -> None:
         self._candidates = ()
