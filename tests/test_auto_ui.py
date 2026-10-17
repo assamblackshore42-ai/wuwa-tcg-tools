@@ -50,14 +50,14 @@ def prepare_automatic(window):
 def test_zone_toggle_resets_pending_work_and_rejects_old_results(calibrated_window):
     window = calibrated_window
     assert frozenset(window._recognition_zone_actions) == AUTO_ZONE_KEYS
-    assert all(action.isChecked() for action in window._recognition_zone_actions.values())
+    assert {key for key, action in window._recognition_zone_actions.items() if action.isChecked()} == {"zone_action"}
     prepare_automatic(window)
     previous_detector = window._motion
     with patch.object(window._thread_pool, "start"):
         window._schedule_auto_recognition(time.monotonic())
     request_id = window._request_id
-    window._recognition_zone_actions["zone_back_left"].trigger()
-    selected = AUTO_ZONE_KEYS - {"zone_back_left"}
+    window._recognition_zone_actions["zone_concerto"].trigger()
+    selected = frozenset({"zone_action", "zone_concerto"})
     assert window._enabled_recognition_zones == selected
     assert window._video._recognition_zones == selected
     assert window._motion is not previous_detector
@@ -105,10 +105,10 @@ def test_zone_selection_before_registration_does_not_cancel_setup(qtbot):
     assert window._request_id == request_id
     window._apply_calibration(CardCalibration.from_polygon(POLYGON, (640, 480)))
     assert window._motion.allowed_regions == automatic_card_regions(
-        (640, 480), AUTO_ZONE_KEYS - {"zone_concerto"}
+        (640, 480), frozenset({"zone_action", "zone_concerto"})
     )
     window._invalidate_calibration()
-    assert not window._recognition_zone_actions["zone_concerto"].isChecked()
+    assert window._recognition_zone_actions["zone_concerto"].isChecked()
     window.close()
 
 
@@ -148,6 +148,7 @@ def test_auto_worker_uses_search_crop_but_keeps_broad_stillness_context(calibrat
 
 def test_calibration_starts_in_difference_only_mode(calibrated_window):
     window = calibrated_window
+    window._recognition_zone_actions["zone_concerto"].setChecked(True)
     assert window._calibration.card_size == (60, 90)
     assert window._auto_mode.currentIndex() == 1
     placed = window._latest_frame.copy()
@@ -245,6 +246,7 @@ def test_new_settled_region_does_not_replace_a_pending_card(calibrated_window):
 
 def test_motion_invalidates_only_its_own_pending_region(calibrated_window):
     window = calibrated_window
+    window._recognition_zone_actions["zone_concerto"].setChecked(True)
     prepare_automatic(window)
     other = ((230.0, 60.0), (290.0, 60.0), (290.0, 150.0), (230.0, 150.0))
     window._auto_regions.append(other)

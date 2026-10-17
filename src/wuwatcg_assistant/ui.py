@@ -63,7 +63,12 @@ from PySide6.QtWidgets import (
 from .automatic import CardCalibration, MotionDetector, MotionProposal
 from .camera import CameraController
 from .card_back import CardBackPattern, fixed_card_polygon
-from .card_zones import AUTO_ZONE_KEYS, automatic_card_regions, card_zone_rects
+from .card_zones import (
+    AUTO_ZONE_KEYS,
+    DEFAULT_AUTO_ZONE_KEYS,
+    automatic_card_regions,
+    card_zone_rects,
+)
 from .catalog import CardCatalog
 from .guided_setup import GuidedSetup, SetupRequest, SetupStage
 from .i18n import Language, tr
@@ -108,7 +113,7 @@ class VideoWidget(QWidget):
         self._drag_position: QPointF | None = None
         self._recognition_outline_color = QColor("#5ce1e6")
         self._card_zones_visible = True
-        self._recognition_zones = AUTO_ZONE_KEYS
+        self._recognition_zones = DEFAULT_AUTO_ZONE_KEYS
         self._setup_active = False
         self._language = Language.JA
         self._capture_size: tuple[float, float] | None = None
@@ -1102,7 +1107,7 @@ class MainWindow(QMainWindow):
         self._setup: GuidedSetup | None = None
         self._setup_job: tuple[int, GuidedSetup, SetupRequest] | None = None
         self._motion: MotionDetector | None = None
-        self._enabled_recognition_zones = AUTO_ZONE_KEYS
+        self._enabled_recognition_zones = DEFAULT_AUTO_ZONE_KEYS
         self._motion_tick = 0.0
         self._auto_job: tuple[int, MotionDetector, Polygon, int] | None = None
         self._auto_regions: list[Polygon] = []
@@ -1148,7 +1153,7 @@ class MainWindow(QMainWindow):
                 continue
             action = QAction(self._recognition_zones_menu)
             action.setCheckable(True)
-            action.setChecked(True)
+            action.setChecked(key in DEFAULT_AUTO_ZONE_KEYS)
             action.toggled.connect(self._change_recognition_zones)
             self._recognition_zone_actions[key] = action
             self._recognition_zones_menu.addAction(action)

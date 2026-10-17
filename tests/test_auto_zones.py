@@ -36,7 +36,7 @@ def indexed_card():
 )
 def test_motion_and_matching_are_limited_to_play_zones(indexed_card, center, expected):
     engine, image = indexed_card
-    regions = automatic_card_regions((1500, 820))
+    regions = automatic_card_regions((1500, 820), AUTO_ZONE_KEYS)
     before = np.full((820, 1500, 3), 35, dtype=np.uint8)
     after = before.copy()
     x, y = center
@@ -80,7 +80,7 @@ def test_scaled_zone_geometry_matches_video_overlay(qtbot, frame_size):
 
 
 def test_outside_motion_does_not_invalidate_pending_region():
-    regions = automatic_card_regions((1500, 820))
+    regions = automatic_card_regions((1500, 820), AUTO_ZONE_KEYS)
     detector = MotionDetector(CardCalibration((1500, 820), (100, 140)), allowed_regions=regions)
     frame = np.full((820, 1500, 3), 35, dtype=np.uint8)
     detector.update(frame, 0)
@@ -97,7 +97,7 @@ def test_outside_motion_does_not_invalidate_pending_region():
 
 @pytest.mark.parametrize("frame_size", [(1500, 820), (1280, 720), (640, 480)])
 def test_each_zone_can_be_selected_without_changing_geometry(frame_size):
-    regions = automatic_card_regions(frame_size)
+    regions = automatic_card_regions(frame_size, AUTO_ZONE_KEYS)
     keys = [key for key, _ in card_zone_rects(*frame_size) if key in AUTO_ZONE_KEYS]
     assert len(regions) == len(keys) == 5
     for key, region in zip(keys, regions, strict=True):

@@ -19,6 +19,7 @@ CARD_ZONE_LAYOUT: tuple[tuple[str, tuple[float, float, float, float]], ...] = (
 AUTO_ZONE_KEYS = frozenset(
     {"zone_action", "zone_concerto", "zone_leader", "zone_back_left", "zone_back_right"}
 )
+DEFAULT_AUTO_ZONE_KEYS = frozenset({"zone_action"})
 
 
 def card_zone_rects(
@@ -34,7 +35,7 @@ def card_zone_rects(
 
 
 def automatic_card_regions(
-    frame_size: tuple[int, int], enabled_zones: frozenset[str] = AUTO_ZONE_KEYS
+    frame_size: tuple[int, int], enabled_zones: frozenset[str] = DEFAULT_AUTO_ZONE_KEYS
 ) -> tuple[Polygon, ...]:
     """Keep the existing geometry; an empty selection disables all automatic regions."""
     return tuple(
