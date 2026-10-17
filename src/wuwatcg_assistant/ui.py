@@ -628,6 +628,11 @@ class LifeCounter(QWidget):
 
 
 _LUCIDE_ELEMENTS = {
+    "scan": '<path d="M4 8V4h4m8 0h4v4m0 8v4h-4M8 20H4v-4"/><path d="M8 12h8"/>',
+    "circle-help": '<circle cx="12" cy="12" r="10"/>'
+    '<path d="M9 9a3 3 0 0 1 6 0c0 2-3 2-3 4"/><path d="M12 17h.01"/>',
+    "pause": '<path d="M8 5v14m8-14v14"/>',
+    "layers": '<path d="m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5"/>',
     "minus": '<path d="M5 12h14"/>',
     "plus": '<path d="M12 5v14"/><path d="M5 12h14"/>',
     "arrow-left-right": (
@@ -1198,7 +1203,9 @@ class MainWindow(QMainWindow):
         self._baseline_button.setEnabled(False)
         self._baseline_button.clicked.connect(self._reset_auto_baseline)
         self._auto_status = QLabel()
-        self._auto_status.setWordWrap(True)
+        self._auto_status.setObjectName("recognitionStatusIcon")
+        self._auto_status.setFixedSize(28, 28)
+        self._auto_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._back_preview = QLabel()
         self._back_status = QLabel()
         self._back_status.setWordWrap(True)
@@ -1299,6 +1306,7 @@ class MainWindow(QMainWindow):
         left_layout = QVBoxLayout()
         left_layout.addLayout(controls)
         controls.addWidget(self._auto_mode)
+        controls.addWidget(self._auto_status)
         controls.addWidget(self._baseline_button)
         left_layout.addWidget(self._video, 1)
         self._setup_panel = QFrame()
@@ -1342,7 +1350,6 @@ class MainWindow(QMainWindow):
         self._confirm_back_button.clicked.connect(self._confirm_setup_back)
         setup.addStretch()
         setup.addWidget(self._confirm_back_button)
-        left_layout.addWidget(self._auto_status)
         left_layout.addWidget(self._status)
         left = QWidget()
         left.setLayout(left_layout)
@@ -1653,7 +1660,20 @@ class MainWindow(QMainWindow):
     def _set_auto_status(self, key: str, **values: Any) -> None:
         self._auto_status_key = key
         self._auto_status_values = values
-        self._auto_status.setText(tr(self._language, key, **values))
+        description = tr(self._language, key, **values)
+        name, color = {
+            "auto_confirmed": ("check", "#4ade80"),
+            "auto_multiple": ("layers", "#fbbf24"),
+            "auto_uncertain": ("circle-help", "#fbbf24"),
+            "auto_recalibrate": ("circle-help", "#fb7185"),
+            "auto_paused": ("pause", "#94a3b8"),
+            "auto_no_zones": ("pause", "#94a3b8"),
+            "guided_required": ("scan", "#94a3b8"),
+            "auto_checking": ("refresh-ccw", "#38bdf8"),
+        }.get(key, ("scan", "#38bdf8"))
+        self._auto_status.setPixmap(_lucide_icon(name, QColor(color)).pixmap(20, 20))
+        self._auto_status.setToolTip(description)
+        self._auto_status.setAccessibleName(description)
 
     def _cancel_auto_requests(self) -> None:
         self._request_id += 1
@@ -1790,7 +1810,9 @@ class MainWindow(QMainWindow):
         added = job[1].observe(visible, job[3])
         self._video.set_motion_regions(job[1].pending_regions)
         if len(added) == 1:
-            self._display_recognition(RecognitionResult(added, result.elapsed_ms, True))
+            self._display_recognition(
+                RecognitionResult(added, result.elapsed_ms, True), automatic=True
+            )
             self._set_auto_status("auto_confirmed")
         elif added:
             self._candidates = added
@@ -2004,7 +2026,7 @@ class MainWindow(QMainWindow):
             return
         self._display_recognition(result)
 
-    def _display_recognition(self, result: RecognitionResult) -> None:
+    def _display_recognition(self, result: RecognitionResult, *, automatic: bool = False) -> None:
         self._candidates = result.candidates
         self._candidate_selector.blockSignals(True)
         self._candidate_selector.clear()
@@ -2022,8 +2044,9 @@ class MainWindow(QMainWindow):
         self._candidate_selector.setCurrentIndex(0)
         self._candidate_selector.blockSignals(False)
         self._show_candidate(0)
-        guidance = "" if result.is_confident else tr(self._language, "check_candidates")
-        self._set_status("recognition_complete", guidance=guidance, elapsed=result.elapsed_ms)
+        if not automatic:
+            guidance = "" if result.is_confident else tr(self._language, "check_candidates")
+            self._set_status("recognition_complete", guidance=guidance, elapsed=result.elapsed_ms)
 
     def _on_recognition_failed(self, request_id: int, message: str) -> None:
         if self._setup_job is not None and self._setup_job[0] == request_id:

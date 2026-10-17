@@ -263,3 +263,37 @@ def test_language_change_keeps_mode_and_inconsistent_ids_never_confirm(calibrate
             complete(window, now * 0.25, RecognitionResult((candidate,), 10, True))
         display.assert_not_called()
     assert window._auto_mode.currentIndex() == 2
+
+
+def test_recognition_status_is_a_compact_accessible_icon(calibrated_window):
+    window = calibrated_window
+    for key, values in (
+        ("auto_checking", {}),
+        ("auto_confirmed", {}),
+        ("auto_uncertain", {}),
+        ("auto_multiple", {"count": 2}),
+        ("auto_paused", {}),
+        ("auto_recalibrate", {}),
+    ):
+        window._set_auto_status(key, **values)
+        icon = window._auto_status
+        assert icon.text() == ""
+        assert not icon.pixmap().isNull()
+        assert icon.width() == icon.height() == 28
+        assert icon.toolTip() == icon.accessibleName()
+        assert icon.toolTip()
+    window._set_auto_status("auto_multiple", count=2)
+    japanese = window._auto_status.toolTip()
+    window.set_language(Language.EN)
+    assert window._auto_status.toolTip() != japanese
+    assert "2" in window._auto_status.toolTip()
+
+
+def test_automatic_result_reports_status_only_in_the_icon(calibrated_window):
+    window = calibrated_window
+    window._auto_mode.setCurrentIndex(2)
+    previous = window._status.text()
+    complete(window, 0)
+    complete(window, 0.25)
+    assert window._status.text() == previous
+    assert window._auto_status_key == "auto_confirmed"

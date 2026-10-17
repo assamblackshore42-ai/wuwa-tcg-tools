@@ -63,18 +63,18 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "auto_test": "差分テスト（照合なし）",
         "auto_recognize": "自動認識",
         "auto_ready": (
-            "サイズ {short:.0f} × {long:.0f} px。置く場所を静止させてからカードを置いてください。"
+            "サイズ {short:.0f} × {long:.0f} px。対象ゾーンにカードを置いて手を離してください。"
         ),
         "auto_moving": "動きを検出中… 候補ごとに周辺の静止を確認します。",
         "auto_settling": "候補周辺の静止を確認中…",
         "auto_watching": "監視中。カードを置くと、変化した場所に橙色の点線枠を表示します。",
         "auto_paused": "自動検出は停止中です。差分テストまたは自動認識を選ぶと再開します。",
         "auto_changed": "変化を検出: {count}領域・映像の{ratio:.1f}%（橙色の点線枠）",
-        "auto_checking": "変化した領域のカードを確認中…",
+        "auto_checking": "カードを確認中… 異なる時点の画像で一致を確認します。",
         "auto_confirmed": "複数時点でカードを確認し、情報を更新しました。",
         "auto_multiple": "{count}枚を検出しました。認識候補から表示するカードを選んでください。",
         "auto_uncertain": (
-            "カードを確定できませんでした。反射や遮蔽を除き、カードを置き直してください。"
+            "カード未確定。自動で再確認します。反射や遮蔽がある場合は取り除いてください。"
         ),
         "auto_recalibrate": (
             "解像度または盤面の大幅な変化を検出しました。サイズを再設定してください。"
@@ -195,7 +195,8 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "auto_test": "Difference test (no matching)",
         "auto_recognize": "Automatic recognition",
         "auto_ready": (
-            "Size {short:.0f} × {long:.0f} px. Let the card area settle, then place a card."
+            "Size {short:.0f} × {long:.0f} px. "
+            "Place a card in an enabled zone and move your hand away."
         ),
         "auto_moving": "Motion detected. Checking each candidate's surroundings independently…",
         "auto_settling": "Checking stillness around candidates…",
@@ -204,10 +205,12 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
             "Detection paused. Select difference test or automatic recognition to resume."
         ),
         "auto_changed": "Change: {count} regions, {ratio:.1f}% of the view (orange dashed boxes)",
-        "auto_checking": "Checking cards in the changed area…",
+        "auto_checking": "Checking cards across separate frames…",
         "auto_confirmed": "Card confirmed across separate frames. Information updated.",
         "auto_multiple": "Found {count} cards. Select one from the candidates.",
-        "auto_uncertain": "Card uncertain. Remove glare or obstruction, then place it again.",
+        "auto_uncertain": (
+            "Card unconfirmed. Retrying automatically; remove glare or obstruction if present."
+        ),
         "auto_recalibrate": "Resolution or a large scene change detected. Calibrate again.",
         "window_title": "Wuthering Waves: Versus Card Assistant",
         "settings": "Settings",
@@ -309,16 +312,16 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "auto_manual": "手动识别",
         "auto_test": "差分测试（不匹配）",
         "auto_recognize": "自动识别",
-        "auto_ready": "尺寸 {short:.0f} × {long:.0f} px。等待放置区域静止后放置卡牌。",
+        "auto_ready": "尺寸 {short:.0f} × {long:.0f} px。请在目标区域放置卡牌并移开手。",
         "auto_moving": "检测到移动，正在分别确认候选区域周围是否静止…",
         "auto_settling": "正在确认候选区域周围静止…",
         "auto_watching": "正在监控。放置卡牌后，变化区域将显示橙色虚线框。",
         "auto_paused": "检测已暂停。请选择差分测试或自动识别以继续。",
         "auto_changed": "检测到变化：{count}个区域，占画面{ratio:.1f}%（橙色虚线框）",
-        "auto_checking": "正在确认变化区域中的卡牌…",
+        "auto_checking": "正在通过不同时刻的画面确认卡牌…",
         "auto_confirmed": "已通过不同时刻的画面确认卡牌并更新信息。",
         "auto_multiple": "检测到{count}张卡牌。请从候选项中选择。",
-        "auto_uncertain": "无法确认卡牌。请消除反光或遮挡后重新放置。",
+        "auto_uncertain": "卡牌尚未确认，正在自动重试。如有反光或遮挡，请消除。",
         "auto_recalibrate": "检测到分辨率或场景大幅变化。请重新设置尺寸。",
         "window_title": "鸣潮：对决 卡牌助手",
         "settings": "设置",

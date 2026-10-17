@@ -117,9 +117,7 @@ def test_selection_limits_both_motion_and_matching(indexed_card, selected):
     for key, x in [("zone_back_left", 460), ("zone_back_right", 1040)]:
         after = before.copy()
         after[510:650, x - 50 : x + 50] = image
-        detector = MotionDetector(
-            CardCalibration((1500, 820), (100, 140)), allowed_regions=regions
-        )
+        detector = MotionDetector(CardCalibration((1500, 820), (100, 140)), allowed_regions=regions)
         detector.update(before, 0)
         detector.update(before, 0.6)
         detector.update(after, 1)
