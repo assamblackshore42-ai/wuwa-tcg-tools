@@ -50,7 +50,9 @@ def prepare_automatic(window):
 def test_zone_toggle_resets_pending_work_and_rejects_old_results(calibrated_window):
     window = calibrated_window
     assert frozenset(window._recognition_zone_actions) == AUTO_ZONE_KEYS
-    assert {key for key, action in window._recognition_zone_actions.items() if action.isChecked()} == {"zone_action"}
+    assert {
+        key for key, action in window._recognition_zone_actions.items() if action.isChecked()
+    } == {"zone_action"}
     prepare_automatic(window)
     previous_detector = window._motion
     with patch.object(window._thread_pool, "start"):
