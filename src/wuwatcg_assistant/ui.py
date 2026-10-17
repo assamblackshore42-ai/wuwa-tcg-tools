@@ -83,6 +83,7 @@ from .match_theme import (
     section_kicker,
     shortcut_hint,
 )
+from .periodic import VisibleCardTracker, card_image_is_current
 from .recognition import (
     Image,
     Point,
@@ -978,6 +979,8 @@ class _RecognitionTask(QRunnable):
         change_mask: Image | None = None,
         search_regions: tuple[Polygon, ...] | None = None,
         allowed_regions: tuple[Polygon, ...] | None = None,
+        scan_visible: bool = False,
+        back_pattern: CardBackPattern | None = None,
     ) -> None:
         super().__init__()
         self.signals = _RecognitionSignals()
@@ -990,10 +993,26 @@ class _RecognitionTask(QRunnable):
         self._change_mask = change_mask
         self._search_regions = search_regions
         self._allowed_regions = allowed_regions
+        self._scan_visible = scan_visible
+        self._back_pattern = back_pattern
 
     def run(self) -> None:
         started = time.perf_counter()
         try:
+            if self._scan_visible:
+                assert self._card_size is not None and self._allowed_regions is not None
+                result = self._engine.recognize_visible(
+                    self._frame, self._card_size, self._allowed_regions
+                )
+                if self._back_pattern is not None:
+                    candidates = tuple(
+                        item
+                        for item in result.candidates
+                        if not self._back_pattern.matches(self._frame, item.polygon)
+                    )
+                    result = RecognitionResult(candidates, result.elapsed_ms, bool(candidates))
+                self.signals.completed.emit(self._request_id, result)
+                return
             result = RecognitionResult((), 0, False)
             for region in self._search_regions or (self._region,):
                 attempt = self._engine.recognize(
@@ -1109,16 +1128,9 @@ class MainWindow(QMainWindow):
         self._motion: MotionDetector | None = None
         self._enabled_recognition_zones = DEFAULT_AUTO_ZONE_KEYS
         self._motion_tick = 0.0
-        self._auto_job: tuple[int, MotionDetector, Polygon, int] | None = None
-        self._auto_regions: list[Polygon] = []
-        self._auto_proposals: dict[Polygon, MotionProposal] = {}
+        self._tracker: VisibleCardTracker | None = None
+        self._auto_job: tuple[int, VisibleCardTracker, Image, float] | None = None
         self._motion_outlines: list[MotionProposal] = []
-        self._auto_region_revisions: dict[Polygon, int] = {}
-        self._auto_change_mask: Image | None = None
-        self._auto_attempts = 0
-        self._auto_previous: RecognitionCandidate | None = None
-        self._auto_found: list[RecognitionCandidate] = []
-        self._auto_found_revisions: dict[Polygon, tuple[Polygon, int]] = {}
         self._auto_next_attempt = 0.0
         self._auto_status_key = "guided_required"
         self._auto_status_values: dict[str, Any] = {}
@@ -1611,12 +1623,15 @@ class MainWindow(QMainWindow):
         if now - self._motion_tick < 0.05:
             return
         self._motion_tick = now
+        if self._auto_mode.currentIndex() == 2:
+            self._schedule_auto_recognition(now)
+            return
+        # Difference-only diagnostics remain available independently of recognition.
         observation = self._motion.update(frame, now)
         if observation.state == "recalibrate":
             self._invalidate_calibration()
             self._set_auto_status("auto_recalibrate")
             return
-        self._discard_changed_auto_regions()
         self._motion_outlines = [
             proposal
             for proposal in self._motion_outlines
@@ -1632,66 +1647,8 @@ class MainWindow(QMainWindow):
                 count=len(observation.regions),
                 ratio=observation.changed_ratio * 100,
             )
-            if self._auto_mode.currentIndex() == 2:
-                if not self._auto_regions:
-                    self._auto_change_mask = observation.change_mask
-                    self._auto_attempts = 0
-                    self._auto_previous = None
-                    self._auto_found.clear()
-                    self._auto_found_revisions.clear()
-                elif observation.change_mask is not None:
-                    self._auto_change_mask = (
-                        observation.change_mask
-                        if self._auto_change_mask is None
-                        else cv2.bitwise_or(self._auto_change_mask, observation.change_mask)
-                    )
-                for proposal in observation.proposals:
-                    region = proposal.still_region
-                    if len(self._auto_regions) >= 8:
-                        break
-                    if region not in self._auto_regions:
-                        self._auto_regions.append(region)
-                        self._auto_proposals[region] = proposal
-                        self._auto_region_revisions[region] = self._motion.region_revision(region)
-        elif observation.state in ("moving", "settling") and not self._auto_regions:
+        else:
             self._set_auto_status("auto_" + observation.state)
-        elif self._auto_status_key in ("auto_moving", "auto_settling"):
-            self._set_auto_status("auto_watching")
-        self._schedule_auto_recognition(now)
-
-    def _discard_changed_auto_regions(self) -> None:
-        if self._motion is None:
-            return
-        first = self._auto_regions[0] if self._auto_regions else None
-        self._auto_regions = [
-            region
-            for region in self._auto_regions
-            if self._auto_region_revisions.get(region, self._motion.region_revision(region))
-            == self._motion.region_revision(region)
-        ]
-        self._auto_region_revisions = {
-            region: version
-            for region, version in self._auto_region_revisions.items()
-            if region in self._auto_regions
-        }
-        self._auto_proposals = {
-            region: proposal
-            for region, proposal in self._auto_proposals.items()
-            if region in self._auto_regions
-        }
-        if first is not None and (not self._auto_regions or self._auto_regions[0] != first):
-            self._auto_attempts = 0
-            self._auto_previous = None
-            self._auto_next_attempt = 0.0
-        self._auto_found = [
-            item
-            for item in self._auto_found
-            if self._motion.region_revision(self._auto_found_revisions[item.polygon][0])
-            == self._auto_found_revisions[item.polygon][1]
-        ]
-        self._auto_found_revisions = {
-            item.polygon: self._auto_found_revisions[item.polygon] for item in self._auto_found
-        }
 
     def _set_auto_status(self, key: str, **values: Any) -> None:
         self._auto_status_key = key
@@ -1701,15 +1658,10 @@ class MainWindow(QMainWindow):
     def _cancel_auto_requests(self) -> None:
         self._request_id += 1
         self._thread_pool.clear()
-        self._auto_regions.clear()
-        self._auto_proposals.clear()
         self._motion_outlines.clear()
-        self._auto_region_revisions.clear()
-        self._auto_change_mask = None
-        self._auto_found.clear()
-        self._auto_found_revisions.clear()
-        self._auto_previous = None
+        self._tracker = None
         self._auto_job = None
+        self._auto_next_attempt = 0.0
         # Running workers finish normally; their generation/identity is checked.
 
     def _invalidate_calibration(self) -> None:
@@ -1767,6 +1719,9 @@ class MainWindow(QMainWindow):
             if self._calibration
             else None
         )
+        self._tracker = (
+            VisibleCardTracker(self._calibration.card_size) if self._calibration else None
+        )
         self._motion_tick = 0.0
         self._video.set_motion_regions(())
         if self._calibration is not None:
@@ -1780,101 +1735,79 @@ class MainWindow(QMainWindow):
 
     def _schedule_auto_recognition(self, now: float) -> None:
         if (
-            not self._auto_regions
-            or self._auto_job is not None
-            or self._motion is None
+            self._auto_job is not None
+            or self._tracker is None
             or self._calibration is None
+            or self._auto_mode.currentIndex() != 2
+            or not self._enabled_recognition_zones
             or self._thread_pool.activeThreadCount() > 0
             or not self._index_ready
             or now < self._auto_next_attempt
             or self._latest_frame is None
         ):
             return
-        if not self._motion.is_region_still(self._auto_regions[0]):
-            return
         self._request_id += 1
-        region = self._auto_regions[0]
-        proposal = self._auto_proposals.get(region)
-        self._auto_job = (
-            self._request_id,
-            self._motion,
-            region,
-            self._motion.region_revision(region),
-        )
-        self._auto_attempts += 1
+        snapshot = self._latest_frame.copy()
+        self._auto_job = (self._request_id, self._tracker, snapshot, now)
+        self._auto_next_attempt = now + 0.25
         task = _RecognitionTask(
             self._request_id,
             self._engine,
-            self._latest_frame.copy(),
+            snapshot,
             None,
-            self._auto_regions[0],
+            None,
             self._calibration.card_size,
-            self._auto_change_mask,
-            proposal.recognition_regions if proposal is not None else None,
             allowed_regions=automatic_card_regions(
                 self._calibration.frame_size, self._enabled_recognition_zones
             ),
+            scan_visible=True,
+            back_pattern=self._back_pattern,
         )
         task.signals.completed.connect(self._on_recognition_completed)
         task.signals.failed.connect(self._on_recognition_failed)
-        self._set_auto_status("auto_checking")
+        if self._auto_status_key not in ("auto_confirmed", "auto_multiple"):
+            self._set_auto_status("auto_checking")
         self._thread_pool.start(task)
 
     def _complete_auto_recognition(self, request_id: int, result: RecognitionResult) -> None:
         job = self._auto_job
+        if job is None or job[0] != request_id:
+            return
         self._auto_job = None
         if (
-            job is None
-            or request_id != self._request_id
-            or job[1] is not self._motion
-            or not self._auto_regions
-            or job[2] != self._auto_regions[0]
-            or job[3] != self._motion.region_revision(job[2])
+            request_id != self._request_id
+            or job[1] is not self._tracker
             or self._auto_mode.currentIndex() != 2
+            or self._latest_frame is None
         ):
             return
-        candidate = result.primary if result.is_confident else None
-        previous = self._auto_previous
-        self._auto_previous = candidate
-        same = False
-        if candidate is not None and previous is not None:
-            first = candidate.polygon
-            second = previous.polygon
-            distance = math.hypot(
-                sum(p[0] for p in first) / 4 - sum(p[0] for p in second) / 4,
-                sum(p[1] for p in first) / 4 - sum(p[1] for p in second) / 4,
-            )
-            tolerance = self._calibration.card_size[0] * 0.25 if self._calibration else 20
-            same = candidate.card.code == previous.card.code and distance < tolerance
-        if same and candidate is not None:
-            self._auto_found.append(candidate)
-            self._auto_found_revisions[candidate.polygon] = (job[2], job[3])
-        if same or self._auto_attempts >= 3:
-            finished = self._auto_regions.pop(0)
-            self._auto_region_revisions.pop(finished, None)
-            self._auto_proposals.pop(finished, None)
-            self._auto_attempts = 0
-            self._auto_previous = None
-        self._auto_next_attempt = time.monotonic() + 0.2
-        if self._auto_regions:
-            return
-        if len(self._auto_found) == 1:
-            self._display_recognition(
-                RecognitionResult(tuple(self._auto_found), result.elapsed_ms, True)
-            )
+        visible = tuple(
+            candidate
+            for candidate in result.candidates
+            if result.is_confident
+            and card_image_is_current(job[2], self._latest_frame, candidate.polygon)
+        )
+        added = job[1].observe(visible, job[3])
+        self._video.set_motion_regions(job[1].pending_regions)
+        if len(added) == 1:
+            self._display_recognition(RecognitionResult(added, result.elapsed_ms, True))
             self._set_auto_status("auto_confirmed")
-        elif self._auto_found:
-            self._candidates = tuple(self._auto_found)
+        elif added:
+            self._candidates = added
             self._candidate_selector.blockSignals(True)
             self._candidate_selector.clear()
-            for item in self._candidates:
+            for item in added:
                 self._candidate_selector.addItem(f"{item.card.code}  {item.card.name}")
             self._candidate_selector.setCurrentIndex(-1)
             self._candidate_selector.setEnabled(True)
             self._candidate_selector.blockSignals(False)
-            self._set_auto_status("auto_multiple", count=len(self._auto_found))
-        else:
+            self._set_auto_status("auto_multiple", count=len(added))
+        elif job[1].pending_regions:
+            self._set_auto_status("auto_checking")
+        elif not visible:
             self._set_auto_status("auto_uncertain")
+        elif self._auto_status_key != "auto_multiple":
+            self._set_auto_status("auto_confirmed")
 
     def _recognize_at(self, x: float, y: float) -> None:
         click = (x, y)

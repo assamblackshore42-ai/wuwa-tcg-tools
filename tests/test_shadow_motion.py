@@ -113,11 +113,14 @@ def test_real_card_is_confirmed_while_shadows_move_across_it(qtbot, background):
             manual.primary.polygon, (window._latest_frame.shape[1], window._latest_frame.shape[0])
         )
     )
+    for action in window._recognition_zone_actions.values():
+        action.setChecked(True)
     window._auto_mode.setCurrentIndex(2)
     with patch("wuwatcg_assistant.ui.time.monotonic", return_value=10) as clock:
-        window._on_frame(before)
-        clock.return_value = 10.3
-        window._on_frame(before)
+        for now in (10, 10.3):
+            clock.return_value = now
+            window._on_frame(before)
+            qtbot.waitUntil(lambda: window._auto_job is None, timeout=10_000)
         clock.return_value = 11
         window._on_frame(after)
         for now, strength, x in (
@@ -130,7 +133,7 @@ def test_real_card_is_confirmed_while_shadows_move_across_it(qtbot, background):
             window._on_frame(shade(after, strength, x, 300))
         assert window._auto_job is not None
         qtbot.waitUntil(lambda: window._auto_job is None, timeout=10_000)
-        assert window._auto_previous.card.code == second.code
+        assert window._tracker.pending_regions
         clock.return_value = 11.56
         window._on_frame(shade(after, 0.5, 600, 300))
         qtbot.waitUntil(lambda: window._auto_status_key == "auto_confirmed", timeout=10_000)

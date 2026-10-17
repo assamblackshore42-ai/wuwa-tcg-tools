@@ -131,24 +131,25 @@ def test_changed_region_recognizes_new_card_and_ignores_unchanged_neighbor(
             manual.primary.polygon, (window._latest_frame.shape[1], window._latest_frame.shape[0])
         )
     )
+    for action in window._recognition_zone_actions.values():
+        action.setChecked(True)
     window._auto_mode.setCurrentIndex(2)
     with patch("wuwatcg_assistant.ui.time.monotonic", return_value=10) as clock:
-        window._on_frame(before)
-        clock.return_value = 10.6
-        window._on_frame(before)
+        for now in (10, 10.3):
+            clock.return_value = now
+            window._on_frame(before)
+            qtbot.waitUntil(lambda: window._auto_job is None, timeout=10_000)
+        assert window._candidates[0].card.code == first.code
         clock.return_value = 11
         window._on_frame(after)
-        clock.return_value = 11.6
-        window._on_frame(after)
-        # Keep a distant arm moving during both real Qt recognition passes.
         arm = after.copy()
         arm[20:180, 270:305] = (100, 160, 200)
-        clock.return_value = 11.66
+        clock.return_value = 11.06
         window._on_frame(arm)
         qtbot.waitUntil(lambda: window._auto_job is None, timeout=10_000)
-        assert window._auto_previous.card.code == second.code
+        assert window._tracker.pending_regions
         assert window._candidates[0].card.code == first.code
-        clock.return_value = 12
+        clock.return_value = 11.3
         arm = after.copy()
         arm[20:180, 310:345] = (100, 160, 200)
         window._on_frame(arm)
@@ -199,24 +200,24 @@ def test_registered_back_is_ignored_until_real_card_is_revealed_in_place(qtbot, 
     )
     assert window._back_pattern is not None
     assert window._back_pattern.mode == back_mode
+    for action in window._recognition_zone_actions.values():
+        action.setChecked(True)
     window._auto_mode.setCurrentIndex(2)
     with (
         patch("wuwatcg_assistant.ui.time.monotonic", return_value=10) as clock,
         patch.object(window, "_display_recognition", wraps=window._display_recognition) as display,
     ):
-        window._on_frame(face_down)
-        clock.return_value = 10.3
-        window._on_frame(face_down)
-        assert window._auto_job is None
+        for now in (10, 10.3):
+            clock.return_value = now
+            window._on_frame(face_down)
+            qtbot.waitUntil(lambda: window._auto_job is None, timeout=10_000)
         display.assert_not_called()
         clock.return_value = 11
         window._on_frame(face_up)
-        clock.return_value = 11.3
-        window._on_frame(face_up)
         qtbot.waitUntil(lambda: window._auto_job is None, timeout=10_000)
-        assert window._auto_previous.card.code == card.code
+        assert window._tracker.pending_regions
         display.assert_not_called()
-        clock.return_value = 11.6
+        clock.return_value = 11.3
         window._on_frame(face_up)
         qtbot.waitUntil(lambda: window._auto_status_key == "auto_confirmed", timeout=10_000)
         display.assert_called_once()
