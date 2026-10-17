@@ -17,6 +17,8 @@ class _Track:
     last_seen: float
     consecutive: int = 1
     confirmed: bool = False
+    missing_since: float | None = None
+    misses: int = 0
 
 
 class VisibleCardTracker:
@@ -34,7 +36,6 @@ class VisibleCardTracker:
         self, candidates: tuple[RecognitionCandidate, ...], now: float
     ) -> tuple[RecognitionCandidate, ...]:
         # Keep confirmed identities briefly through reflection/hand occlusion.
-        self._tracks = [track for track in self._tracks if now - track.last_seen < 1.5]
         unmatched = self._tracks.copy()
         added: list[RecognitionCandidate] = []
         for candidate in candidates:
@@ -45,12 +46,17 @@ class VisibleCardTracker:
             unmatched.remove(track)
             track.candidate = candidate
             track.last_seen = now
+            track.missing_since = None
+            track.misses = 0
             track.consecutive += 1
             if not track.confirmed and track.consecutive >= 2 and now - track.first_seen >= 0.2:
                 track.confirmed = True
                 added.append(candidate)
         for track in unmatched:
-            if not track.confirmed:
+            track.misses += 1
+            if track.missing_since is None:
+                track.missing_since = now
+            if not track.confirmed or (track.misses >= 3 and now - track.missing_since >= 1.5):
                 self._tracks.remove(track)
         return tuple(added)
 

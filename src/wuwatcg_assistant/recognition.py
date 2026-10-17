@@ -251,17 +251,23 @@ class RecognitionEngine:
                 excluded_regions=tuple(excluded),
                 find_instances=True,
             )
-            first = result.primary
-            if first is None:
+            if result.primary is None:
                 break
-            competitors = tuple(
-                candidate
-                for candidate in result.candidates
-                if polygons_overlap(first.polygon, candidate.polygon)
-            )
-            if self._is_confident(competitors, require_click=False):
-                visible.append(first)
-            excluded.append(first.polygon)
+            for first in result.candidates:
+                if any(polygons_overlap(first.polygon, region) for region in excluded):
+                    continue
+                competitors = tuple(
+                    candidate
+                    for candidate in result.candidates
+                    if polygons_overlap(first.polygon, candidate.polygon)
+                )
+                if self._is_confident(competitors, require_click=False):
+                    visible.append(first)
+                excluded.append(first.polygon)
+                if len(excluded) >= limit:
+                    break
+            if len(excluded) >= limit:
+                break
         return RecognitionResult(tuple(visible), _elapsed_ms(started), bool(visible))
 
     def _match_reference(

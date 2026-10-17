@@ -50,8 +50,17 @@ def test_missed_pending_confirmation_retries_and_occlusion_does_not_redisplay():
     tracker.observe((), 1)
     assert tracker.observe((CANDIDATE,), 1.25) == ()
     tracker.observe((), 3)
-    assert tracker.observe((CANDIDATE,), 3.25) == ()
-    assert tracker.observe((CANDIDATE,), 3.5) == (CANDIDATE,)
+    tracker.observe((), 3.75)
+    tracker.observe((), 4.5)
+    assert tracker.observe((CANDIDATE,), 4.75) == ()
+    assert tracker.observe((CANDIDATE,), 5) == (CANDIDATE,)
+
+
+def test_slow_scans_do_not_redisplay_a_continuously_visible_card():
+    tracker = VisibleCardTracker((100, 140))
+    tracker.observe((CANDIDATE,), 0)
+    assert tracker.observe((CANDIDATE,), 2) == (CANDIDATE,)
+    assert tracker.observe((CANDIDATE,), 4) == ()
 
 
 @pytest.fixture(scope="module")
