@@ -8,7 +8,12 @@ import pytest
 from wuwatcg_assistant.card_zones import automatic_card_regions
 from wuwatcg_assistant.catalog import Card, CardCatalog
 from wuwatcg_assistant.periodic import VisibleCardTracker, card_image_is_current
-from wuwatcg_assistant.recognition import RecognitionCandidate, RecognitionEngine, decode_image
+from wuwatcg_assistant.recognition import (
+    RecognitionCandidate,
+    RecognitionEngine,
+    RecognitionResult,
+    decode_image,
+)
 
 POLYGON = ((450.0, 70.0), (550.0, 70.0), (550.0, 210.0), (450.0, 210.0))
 CANDIDATE = RecognitionCandidate(
@@ -101,3 +106,26 @@ def test_freshness_ignores_surrounding_motion_but_rejects_removed_card(scene):
     assert card_image_is_current(frame, shifted, POLYGON)
     current[70:210, 450:550] = 35
     assert not card_image_is_current(frame, current, POLYGON)
+
+
+def test_competing_identities_at_one_position_do_not_block_a_different_card(monkeypatch):
+    engine = RecognitionEngine(CardCatalog(()))
+    competitor = replace(CANDIDATE, card=replace(CANDIDATE.card, code="B"), score=29)
+    separate = replace(
+        CANDIDATE,
+        card=replace(CANDIDATE.card, code="C"),
+        score=28,
+        polygon=tuple((x + 300, y) for x, y in POLYGON),
+    )
+    results = iter(
+        (
+            RecognitionResult((CANDIDATE, competitor, separate), 1, False),
+            RecognitionResult((), 1, False),
+        )
+    )
+    monkeypatch.setattr(engine, "recognize", lambda *args, **kwargs: next(results))
+    result = engine.recognize_visible(
+        np.zeros((820, 1500, 3), np.uint8), (100, 140), automatic_card_regions((1500, 820))
+    )
+    assert result.candidates == (separate,)
+    assert result.is_confident
