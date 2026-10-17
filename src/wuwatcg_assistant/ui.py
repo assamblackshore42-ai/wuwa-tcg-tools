@@ -63,7 +63,7 @@ from PySide6.QtWidgets import (
 from .automatic import CardCalibration, MotionDetector, MotionProposal
 from .camera import CameraController
 from .card_back import CardBackPattern, fixed_card_polygon
-from .card_zones import automatic_card_regions, card_zone_rects
+from .card_zones import AUTO_ZONE_KEYS, automatic_card_regions, card_zone_rects
 from .catalog import CardCatalog
 from .guided_setup import GuidedSetup, SetupRequest, SetupStage
 from .i18n import Language, tr
@@ -108,6 +108,7 @@ class VideoWidget(QWidget):
         self._drag_position: QPointF | None = None
         self._recognition_outline_color = QColor("#5ce1e6")
         self._card_zones_visible = True
+        self._recognition_zones = AUTO_ZONE_KEYS
         self._setup_active = False
         self._language = Language.JA
         self._capture_size: tuple[float, float] | None = None
@@ -333,6 +334,10 @@ class VideoWidget(QWidget):
             painter.setBrush(QBrush(QColor(255, 209, 102, 35)))
             painter.drawRect(QRectF(self._drag_origin, self._drag_position).normalized())
 
+    def set_recognition_zones(self, zones: frozenset[str]) -> None:
+        self._recognition_zones = zones
+        self.update()
+
     def _draw_card_zones(self, painter: QPainter, target: QRectF) -> None:
         scale = min(target.width() / 1500, target.height() / 820)
         painter.save()
@@ -345,6 +350,12 @@ class VideoWidget(QWidget):
         font.setBold(True)
         painter.setFont(font)
         for key, (x, y, width, height) in card_zone_rects(target.width(), target.height()):
+            disabled = key in AUTO_ZONE_KEYS and key not in self._recognition_zones
+            painter.setPen(
+                QPen(QColor("#8793a2"), 2, Qt.PenStyle.DashLine)
+                if disabled
+                else QPen(QColor("white"), 2)
+            )
             rect = QRectF(
                 target.left() + x,
                 target.top() + y,
@@ -1091,6 +1102,7 @@ class MainWindow(QMainWindow):
         self._setup: GuidedSetup | None = None
         self._setup_job: tuple[int, GuidedSetup, SetupRequest] | None = None
         self._motion: MotionDetector | None = None
+        self._enabled_recognition_zones = AUTO_ZONE_KEYS
         self._motion_tick = 0.0
         self._auto_job: tuple[int, MotionDetector, Polygon, int] | None = None
         self._auto_regions: list[Polygon] = []
@@ -1129,6 +1141,18 @@ class MainWindow(QMainWindow):
         self._card_zones_action.setChecked(self._video.card_zones_visible)
         self._card_zones_action.toggled.connect(self._video.set_card_zones_visible)
         self._settings_menu.addAction(self._card_zones_action)
+        self._recognition_zones_menu = QMenu(self._settings_menu)
+        self._recognition_zone_actions: dict[str, QAction] = {}
+        for key, _rect in card_zone_rects(1500, 820):
+            if key not in AUTO_ZONE_KEYS:
+                continue
+            action = QAction(self._recognition_zones_menu)
+            action.setCheckable(True)
+            action.setChecked(True)
+            action.toggled.connect(self._change_recognition_zones)
+            self._recognition_zone_actions[key] = action
+            self._recognition_zones_menu.addAction(action)
+        self._settings_menu.addMenu(self._recognition_zones_menu)
         self._language_action_group = QActionGroup(self._language_menu)
         self._language_action_group.setExclusive(True)
         self._language_actions: dict[Language, QAction] = {}
@@ -1442,6 +1466,9 @@ class MainWindow(QMainWindow):
         self._outline_color_action.setText(tr(language, "recognition_outline_color"))
         self._language_menu.setTitle(tr(language, "language"))
         self._card_zones_action.setText(tr(language, "card_zones"))
+        self._recognition_zones_menu.setTitle(tr(language, "recognition_zones"))
+        for key, action in self._recognition_zone_actions.items():
+            action.setText(tr(language, key))
         self._language_actions[language].setChecked(True)
         self._input_label.setText(tr(language, "input"))
         self._candidate_label.setText(tr(language, "recognition_candidates"))
@@ -1569,7 +1596,11 @@ class MainWindow(QMainWindow):
                 self._setup = GuidedSetup((width, height))
             self._advance_setup(frame, time.monotonic())
             return
-        if self._motion is None or self._auto_mode.currentIndex() == 0:
+        if (
+            self._motion is None
+            or self._auto_mode.currentIndex() == 0
+            or not self._enabled_recognition_zones
+        ):
             return
         now = time.monotonic()
         if now - self._motion_tick < 0.05:
@@ -1708,6 +1739,14 @@ class MainWindow(QMainWindow):
     def _change_auto_mode(self, _index: int) -> None:
         self._reset_auto_baseline()
 
+    def _change_recognition_zones(self, _checked: bool) -> None:
+        self._enabled_recognition_zones = frozenset(
+            key for key, action in self._recognition_zone_actions.items() if action.isChecked()
+        )
+        self._video.set_recognition_zones(self._enabled_recognition_zones)
+        if self._calibration is not None:
+            self._reset_auto_baseline()
+
     def _reset_auto_baseline(self) -> None:
         self._cancel_auto_requests()
         known_backs = (self._back_sample_region,) if self._back_sample_region is not None else ()
@@ -1716,7 +1755,9 @@ class MainWindow(QMainWindow):
                 self._calibration,
                 back_pattern=self._back_pattern,
                 known_backs=known_backs,
-                allowed_regions=automatic_card_regions(self._calibration.frame_size),
+                allowed_regions=automatic_card_regions(
+                    self._calibration.frame_size, self._enabled_recognition_zones
+                ),
             )
             if self._calibration
             else None
@@ -1727,6 +1768,8 @@ class MainWindow(QMainWindow):
             short, long = self._calibration.card_size
             if self._auto_mode.currentIndex() == 0:
                 self._set_auto_status("auto_paused")
+            elif not self._enabled_recognition_zones:
+                self._set_auto_status("auto_no_zones")
             else:
                 self._set_auto_status("auto_ready", short=short, long=long)
 
@@ -1763,7 +1806,9 @@ class MainWindow(QMainWindow):
             self._calibration.card_size,
             self._auto_change_mask,
             proposal.recognition_regions if proposal is not None else None,
-            allowed_regions=automatic_card_regions(self._calibration.frame_size),
+            allowed_regions=automatic_card_regions(
+                self._calibration.frame_size, self._enabled_recognition_zones
+            ),
         )
         task.signals.completed.connect(self._on_recognition_completed)
         task.signals.failed.connect(self._on_recognition_failed)

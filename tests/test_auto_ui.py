@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from wuwatcg_assistant.automatic import CardCalibration
+from wuwatcg_assistant.card_zones import AUTO_ZONE_KEYS, automatic_card_regions
 from wuwatcg_assistant.catalog import Card, CardCatalog
 from wuwatcg_assistant.i18n import Language
 from wuwatcg_assistant.recognition import RecognitionCandidate, RecognitionResult
@@ -44,6 +45,71 @@ def prepare_automatic(window):
     window._motion.update(window._latest_frame, 0.3)
     window._auto_regions = [POLYGON]
     window._auto_region_revisions[POLYGON] = window._motion.region_revision(POLYGON)
+
+
+def test_zone_toggle_resets_pending_work_and_rejects_old_results(calibrated_window):
+    window = calibrated_window
+    assert frozenset(window._recognition_zone_actions) == AUTO_ZONE_KEYS
+    assert all(action.isChecked() for action in window._recognition_zone_actions.values())
+    prepare_automatic(window)
+    previous_detector = window._motion
+    with patch.object(window._thread_pool, "start"):
+        window._schedule_auto_recognition(time.monotonic())
+    request_id = window._request_id
+    window._recognition_zone_actions["zone_back_left"].trigger()
+    selected = AUTO_ZONE_KEYS - {"zone_back_left"}
+    assert window._enabled_recognition_zones == selected
+    assert window._video._recognition_zones == selected
+    assert window._motion is not previous_detector
+    assert window._motion.allowed_regions == automatic_card_regions((640, 480), selected)
+    assert not window._auto_regions
+    assert window._auto_job is None
+    assert window._video._motion_regions == ()
+    with patch.object(window, "_display_recognition") as display:
+        window._on_recognition_completed(request_id, CONFIDENT)
+        display.assert_not_called()
+    window.set_language(Language.EN)
+    assert window._recognition_zones_menu.title() == "Recognition zones"
+    assert window._recognition_zone_actions["zone_back_left"].text() == "Back Area (Left)"
+    assert not window._recognition_zone_actions["zone_back_left"].isChecked()
+    prepare_automatic(window)
+    with patch.object(window._thread_pool, "start") as start:
+        window._schedule_auto_recognition(time.monotonic())
+    assert start.call_args.args[0]._allowed_regions == window._motion.allowed_regions
+
+
+def test_all_zones_off_pauses_detection_and_can_be_reenabled(calibrated_window):
+    window = calibrated_window
+    for action in window._recognition_zone_actions.values():
+        action.setChecked(False)
+    assert window._motion.allowed_regions == ()
+    assert window._auto_status_key == "auto_no_zones"
+    with patch.object(window._motion, "update") as update:
+        window._on_frame(window._latest_frame)
+        update.assert_not_called()
+    window._recognition_zone_actions["zone_action"].trigger()
+    assert window._auto_status_key == "auto_ready"
+    assert window._motion.allowed_regions == automatic_card_regions(
+        (640, 480), frozenset({"zone_action"})
+    )
+
+
+def test_zone_selection_before_registration_does_not_cancel_setup(qtbot):
+    window = MainWindow(CardCatalog(cards=()), build_index=False)
+    qtbot.addWidget(window)
+    window._on_frame(np.zeros((480, 640, 3), dtype=np.uint8))
+    setup = window._setup
+    request_id = window._request_id
+    window._recognition_zone_actions["zone_concerto"].trigger()
+    assert window._setup is setup
+    assert window._request_id == request_id
+    window._apply_calibration(CardCalibration.from_polygon(POLYGON, (640, 480)))
+    assert window._motion.allowed_regions == automatic_card_regions(
+        (640, 480), AUTO_ZONE_KEYS - {"zone_concerto"}
+    )
+    window._invalidate_calibration()
+    assert not window._recognition_zone_actions["zone_concerto"].isChecked()
+    window.close()
 
 
 def test_worker_tries_partial_positions_and_stops_at_first_confident_result(qtbot):
