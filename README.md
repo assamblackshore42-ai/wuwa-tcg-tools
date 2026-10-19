@@ -16,6 +16,9 @@ PWA(Progressive Web Application)に対応しています。
 DesktopとWebは[共有React UI](packages/match-ui/README.md)を利用します。Webはスマホの縦画面・タッチ操作・セーフエリアに対応しています。
 
 ## 鳴潮：対決 リモート対戦アシスタント
+
+[ブラウザ認識プロトタイプ](apps/assistant-web/README.md)では、同じPython製SIFTエンジンとローカルカード画像でブラウザ内の認識性能を計測できます。初回準備後、`pnpm assistant-web:dev`で起動します。
+
 「鳴潮：対決」のリモート対戦をアシストするWindowsデスクトップアプリです。
 - Webカメラ映像から、マウスのドラッグで指定した位置にある「鳴潮：対決」のカードを認識し、
 カード情報を表示する
