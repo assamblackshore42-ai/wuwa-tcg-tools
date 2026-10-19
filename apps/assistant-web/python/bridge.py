@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import platform
 import time
@@ -12,6 +13,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from wuwatcg_assistant import recognition
 from wuwatcg_assistant.catalog import CardCatalog
 from wuwatcg_assistant.recognition import RecognitionConfig, RecognitionEngine
 
@@ -33,6 +35,8 @@ def initialize(directory: str, options: str = "{}") -> str:
             "python": platform.python_version(),
             "opencv": cv2.__version__,
             "numpy": np.__version__,
+            "opencv_threads": cv2.getNumThreads(),
+            "engine_sha256": hashlib.sha256(Path(recognition.__file__).read_bytes()).hexdigest(),
             "config": asdict(config),
         }
     )
