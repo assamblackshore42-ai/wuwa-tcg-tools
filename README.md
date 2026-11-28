@@ -50,6 +50,35 @@ Qt版のテーマは `src/wuwatcg_assistant/match_theme.py` にまとめ、
 長押しによる連続操作は行いません。設定メニューやダイアログの表示中は無効です。
 ライフカウンターを隠している間はライフのショートカットも無効です。
 
+### Androidカメラ・OBS Virtual Cameraを使う（Windows）
+
+通常のカメラ入力に加え、DirectShowの仮想カメラにも対応しています。
+更新後は `uv sync` を実行し、`uv run wuwatcg-assistant` で起動してください。
+
+scrcpyはWindowsのカメラデバイスとして登録されないため、OBS経由で取り込みます。
+
+1. scrcpyでAndroidカメラ映像を表示します。
+2. OBSの「ウィンドウキャプチャ」でscrcpyのウィンドウを選びます。
+3. OBSで映像の向き・余白を調整し、「仮想カメラ開始」を押します。
+4. アシスタントのカメラ一覧から **OBS Virtual Camera (DirectShow)** を選び、
+   「カメラ開始」を押します。
+
+DirectShow入力では1920×1080を要求します。機器が対応しない場合は利用可能な
+解像度で取得します。実際の解像度は以下の接続確認コマンドで確認できます。
+通常のカメラが同名で2件出る
+場合、`(DirectShow)` が付く項目が追加した入力方式です。
+OBSの仮想カメラを新規インストールした場合は、アシスタントを再起動してください。
+カメラから10秒間フレームを受信できない場合は停止し、エラーを表示します。
+
+一覧や接続を画面なしで確認するには、以下を実行します。
+接続確認は3フレームを受信して終了し、映像の保存・送信は行いません。
+OBS停止中の待機画像も受信できるため、scrcpy映像が映るかはアシスタントで確認してください。
+
+```powershell
+uv run python scripts/check-assistant-camera.py
+uv run python scripts/check-assistant-camera.py --camera "OBS Virtual Camera (DirectShow)"
+```
+
 ### カードゾーンの表示
 
 カメラ映像に白い枠とゾーン名を重ねて表示します。添付のプレイマットと同じ配置で、
