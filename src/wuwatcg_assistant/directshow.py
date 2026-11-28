@@ -93,6 +93,11 @@ class DirectShowCapture:
             capture = cv2.VideoCapture(device.index, cv2.CAP_DSHOW)
             if not capture.isOpened():
                 raise RuntimeError(f"{device.name} をDirectShowで開始できませんでした。")
+            # OpenCV otherwise negotiates 640x480 even with OBS. Request enough
+            # detail for card recognition; unsupported requests keep a driver's
+            # available format. Frame dimensions remain the source of truth.
+            capture.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
+            capture.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
             while not self._stopped.is_set():
                 success, frame = capture.read()
                 if not success or frame is None or frame.size == 0:

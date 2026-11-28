@@ -1,7 +1,7 @@
 import sys
 from threading import Event, get_ident
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import cv2
 import numpy as np
@@ -69,6 +69,7 @@ def test_capture_resolves_current_index_and_releases_on_read_failure(
     frame = np.zeros((2, 3, 3), dtype=np.uint8)
     native = Mock()
     native.isOpened.return_value = True
+    native.set.return_value = False  # Unsupported size must not prevent capture.
     native.read.side_effect = [(True, frame), (False, None)]
     native.release.side_effect = released.set
     factory = Mock(return_value=native)
@@ -79,6 +80,10 @@ def test_capture_resolves_current_index_and_releases_on_read_failure(
         assert released.wait(2)
         actual_frame, error = worker.take_update()
         factory.assert_called_once_with(3, cv2.CAP_DSHOW)
+        assert native.set.call_args_list == [
+            call(cv2.CAP_PROP_FRAME_WIDTH, 1920),
+            call(cv2.CAP_PROP_FRAME_HEIGHT, 1080),
+        ]
         assert actual_frame is frame
         assert error is not None and "映像を取得" in error
         assert worker.take_update() == (None, None)
