@@ -7,6 +7,7 @@ from typing import Any, override
 import cv2
 from PySide6.QtCore import (
     QByteArray,
+    QEvent,
     QObject,
     QPointF,
     QRectF,
@@ -26,6 +27,7 @@ from PySide6.QtGui import (
     QFont,
     QIcon,
     QImage,
+    QKeyEvent,
     QMouseEvent,
     QPainter,
     QPen,
@@ -35,6 +37,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
+    QApplication,
     QButtonGroup,
     QColorDialog,
     QComboBox,
@@ -64,6 +67,7 @@ from .match_theme import (
     USED,
     apply_match_palette,
     section_kicker,
+    shortcut_hint,
 )
 from .recognition import (
     Image,
@@ -324,6 +328,14 @@ def _apply_ui_font(widget: QWidget, base_size: float, role: UiFontRole) -> None:
     widget.setFont(font)
 
 
+def _add_button_key_hint(button: QPushButton, key: str) -> None:
+    """Place a keycap in the lower corner without changing the button's content."""
+    layout = QVBoxLayout(button)
+    layout.setContentsMargins(3, 3, 3, 3)
+    layout.addStretch()
+    layout.addWidget(shortcut_hint(key), 0, Qt.AlignmentFlag.AlignRight)
+
+
 class LifeCounter(QWidget):
     """A compact counter for the local player's life."""
 
@@ -374,6 +386,7 @@ class LifeCounter(QWidget):
         self._decrease_button.setIconSize(QSize(24, 24))
         self._decrease_button.setFixedSize(52, 52)
         self._decrease_button.clicked.connect(lambda: self.adjust(-1))
+        _add_button_key_hint(self._decrease_button, "←")
 
         self._increase_button = QPushButton()
         self._increase_button.setProperty("lifeStep", True)
@@ -381,6 +394,7 @@ class LifeCounter(QWidget):
         self._increase_button.setIconSize(QSize(24, 24))
         self._increase_button.setFixedSize(52, 52)
         self._increase_button.clicked.connect(lambda: self.adjust(1))
+        _add_button_key_hint(self._increase_button, "→")
 
         counter_row = QHBoxLayout()
         counter_row.addWidget(self._decrease_button)
@@ -507,6 +521,7 @@ class TurnStatePanel(QWidget):
         ("switch", "switch", "arrow-left-right"),
         ("charge", "charge", "music"),
     )
+    SHORTCUT_KEYS = {"level_up": "A", "switch": "S", "charge": "D"}
 
     def __init__(self) -> None:
         super().__init__()
@@ -539,6 +554,7 @@ class TurnStatePanel(QWidget):
         self._reset_button.setIconSize(QSize(18, 18))
         self._reset_button.setFixedSize(34, 34)
         self._reset_button.clicked.connect(self.reset_actions)
+        header.addWidget(shortcut_hint("R"))
         header.addWidget(self._reset_button)
         card_layout.addLayout(header)
 
@@ -576,7 +592,13 @@ class TurnStatePanel(QWidget):
                 child.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             column.addWidget(icon, 0, Qt.AlignmentFlag.AlignCenter)
             column.addWidget(label)
-            column.addWidget(status)
+            footer = QHBoxLayout()
+            footer.setSpacing(4)
+            footer.addStretch()
+            footer.addWidget(status)
+            footer.addWidget(shortcut_hint(self.SHORTCUT_KEYS[key]))
+            footer.addStretch()
+            column.addLayout(footer)
             actions.addWidget(button, 1)
             self._update_action(button, icon_name, key, False)
         card_layout.addLayout(actions)
@@ -649,6 +671,11 @@ class BattleStatusCard(QWidget):
         (BattleStatus.EVEN, "battle_even", "even_short"),
         (BattleStatus.PLAYER_TWO_ADVANTAGE, "p2_advantage", "p2_advantage_short"),
     )
+    SHORTCUT_KEYS = {
+        BattleStatus.PLAYER_ONE_ADVANTAGE: "Q",
+        BattleStatus.EVEN: "W",
+        BattleStatus.PLAYER_TWO_ADVANTAGE: "E",
+    }
 
     def __init__(self) -> None:
         super().__init__()
@@ -692,6 +719,7 @@ class BattleStatusCard(QWidget):
             button.setMinimumHeight(42)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(lambda _checked, selected=status: self.set_status(selected))
+            _add_button_key_hint(button, self.SHORTCUT_KEYS[status])
             self._status_group.addButton(button)
             self._status_buttons[status] = button
             options_layout.addWidget(button, 1)
@@ -890,9 +918,54 @@ class MainWindow(QMainWindow):
         self._video.source_clicked.connect(self._recognize_at)
         self._video.source_region_selected.connect(self._recognize_region)
         self.set_language(Language.JA)
+        self._install_match_shortcuts()
 
         if build_index:
             self._start_indexing()
+
+    def _install_match_shortcuts(self) -> None:
+        self._shortcut_buttons = {
+            ord(key): self._turn_state._action_buttons[action]
+            for action, key in TurnStatePanel.SHORTCUT_KEYS.items()
+        }
+        self._shortcut_buttons.update(
+            {
+                ord(key): self._battle_status._status_buttons[status]
+                for status, key in BattleStatusCard.SHORTCUT_KEYS.items()
+            }
+        )
+        self._shortcut_buttons.update(
+            {
+                int(Qt.Key.Key_Left): self._life_counter._decrease_button,
+                int(Qt.Key.Key_Right): self._life_counter._increase_button,
+                ord("R"): self._turn_state._reset_button,
+            }
+        )
+        application = QApplication.instance()
+        assert application is not None
+        application.installEventFilter(self)
+
+    @override
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        # Handle the same keys regardless of which match control has focus,
+        # including the spin box, whose arrow keys otherwise move its cursor.
+        if (
+            isinstance(event, QKeyEvent)
+            and event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress)
+            and event.modifiers() == Qt.KeyboardModifier.NoModifier
+            and self.isActiveWindow()
+            and QApplication.activePopupWidget() is None
+            and QApplication.activeModalWidget() is None
+            and isinstance(watched, QWidget)
+            and (watched is self or self.isAncestorOf(watched))
+        ):
+            button = self._shortcut_buttons.get(event.key())
+            if button is not None and button.isVisible() and button.isEnabled():
+                event.accept()
+                if event.type() == QEvent.Type.KeyPress and not event.isAutoRepeat():
+                    button.click()
+                return True
+        return super().eventFilter(watched, event)
 
     def _build_layout(self) -> None:
         controls = QHBoxLayout()

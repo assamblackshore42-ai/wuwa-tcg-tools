@@ -4,6 +4,7 @@ Keep the palette, radii and state colors aligned with the React components.
 Styles are installed on the match widgets, so they also work outside MainWindow.
 """
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QLabel, QWidget
 
@@ -101,4 +102,20 @@ def section_kicker(text: str, color: str) -> QLabel:
     font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.3)
     label.setFont(font)
     label.setStyleSheet(f"color: {QColor(color).name()};")
+    return label
+
+
+def shortcut_hint(key: str) -> QLabel:
+    """A small keycap that leaves pointer events to the surrounding control."""
+    label = QLabel(key)
+    label.setObjectName("shortcutHint")
+    label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    label.setFixedSize(18, 14)
+    font = QFont("Segoe UI", 7)
+    font.setWeight(QFont.Weight.Medium)
+    label.setFont(font)
+    label.setStyleSheet(
+        "color: #94a3b8; background: #0a111c; border: 1px solid #303d51;border-radius: 3px;"
+    )
     return label
