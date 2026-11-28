@@ -9,7 +9,11 @@ from PySide6.QtWidgets import QApplication, QDialog, QLabel, QSizePolicy, QSplit
 
 from wuwatcg_assistant.catalog import Card, CardCatalog
 from wuwatcg_assistant.i18n import Language, tr
-from wuwatcg_assistant.recognition import RecognitionCandidate, RecognitionResult
+from wuwatcg_assistant.recognition import (
+    RecognitionCandidate,
+    RecognitionResult,
+    polygon_dimensions,
+)
 from wuwatcg_assistant.ui import (
     DEFAULT_UI_BASE_FONT_PT,
     UI_FONT_SCALE,
@@ -45,6 +49,32 @@ def test_video_widget_maps_drag_rectangle_to_source(qtbot: object) -> None:
     region = widget.rectangle_to_source(QPointF(600, 500), QPointF(200, 200))
 
     assert region == ((320.0, 200.0), (960.0, 200.0), (960.0, 680.0), (320.0, 680.0))
+
+
+def test_fixed_capture_drag_only_moves_the_calibrated_rotated_rectangle(qtbot):
+    import numpy as np
+
+    widget = VideoWidget()
+    qtbot.addWidget(widget)
+    widget.resize(800, 600)
+    widget.set_frame(np.zeros((720, 1280, 3), dtype=np.uint8))
+    widget.set_capture_size((100, 150))
+    widget.set_capture_angle(37)
+    widget.show()
+    clicked = QSignalSpy(widget.source_clicked)
+    selected = QSignalSpy(widget.source_region_selected)
+    QTest.mousePress(widget, Qt.MouseButton.LeftButton, pos=QPoint(300, 250))
+    QTest.mouseMove(widget, QPoint(500, 350))
+    QTest.mouseRelease(widget, Qt.MouseButton.LeftButton, pos=QPoint(500, 350))
+    assert polygon_dimensions(widget.capture_region) == pytest.approx((100, 150))
+    assert np.mean(widget.capture_region, axis=0) == pytest.approx((800, 440))
+    assert widget.capture_region_valid
+    assert clicked.count() == selected.count() == 0
+    widget.set_capture_center((2, 2))
+    assert not widget.capture_region_valid
+    widget.set_capture_size(None)
+    QTest.mouseClick(widget, Qt.MouseButton.LeftButton, pos=QPoint(400, 300))
+    assert clicked.count() == 1
 
 
 def test_video_widget_recognition_outline_color_can_be_changed(qtbot: object) -> None:
@@ -135,7 +165,7 @@ def test_language_menu_translates_interface_and_uses_official_rule_terms(qtbot: 
         "Switch",
         "Charge",
     ]
-    assert window._battle_status._status_label.text() == "Battle is even"
+    assert window._battle_status._status_group.checkedButton().text() == "Even"
 
     window._language_actions[Language.ZH_CN].trigger()
     assert window._life_counter._title.text() == "己方生命值"
@@ -144,7 +174,7 @@ def test_language_menu_translates_interface_and_uses_official_rule_terms(qtbot: 
         "切换",
         "充能",
     ]
-    assert window._battle_status._status_label.text() == "战况均势"
+    assert window._battle_status._status_group.checkedButton().text() == "均势"
 
     assert tr(Language.JA, "switch") == "切り替え"
     assert tr(Language.JA, "charge") == "チャージ"
@@ -201,18 +231,99 @@ def test_typography_roles_scale_from_one_base_size(qtbot: object) -> None:
     assert all(
         label.font().pointSizeF() == pytest.approx(9.5, abs=0.01) for label in panel._action_labels
     )
-    assert battle_status._status_label.font().pointSizeF() == pytest.approx(11.0, abs=0.01)
+    assert battle_status._title.font().pointSizeF() == pytest.approx(12.0, abs=0.01)
     assert UI_FONT_SCALE[UiFontRole.SECTION_TITLE][0] == 1.2
 
 
-def test_player_state_row_places_battle_status_to_right_of_life(qtbot: object) -> None:
+def test_player_state_row_places_battle_status_below_life(qtbot: object) -> None:
     window = MainWindow(CardCatalog(cards=()), build_index=False)
     row_layout = window._player_state_row.layout()
 
     assert row_layout.itemAt(0).widget() is window._life_counter
     assert row_layout.itemAt(1).widget() is window._battle_status
+    window.show()
+    QApplication.processEvents()
+    assert window._battle_status.y() >= window._life_counter.geometry().bottom() + 8
+    assert window._life_counter.height() == window._life_counter.sizeHint().height()
+    assert window._battle_status.height() == window._battle_status.sizeHint().height()
     assert window._life_counter._title.font().pointSizeF() == pytest.approx(13.5, abs=0.01)
     assert DEFAULT_UI_BASE_FONT_PT == 11.25
+    window.close()
+
+
+@pytest.mark.parametrize("language", list(Language))
+def test_match_layout_adapts_to_window_and_splitter_without_losing_state(qtbot, language):
+    window = MainWindow(CardCatalog(cards=()), build_index=False)
+    qtbot.addWidget(window)
+    window.set_language(language)
+    window._life_counter.adjust(-5)
+    window._battle_status.set_status(BattleStatus.PLAYER_TWO_ADVANTAGE)
+    window._turn_state._action_buttons["charge"].click()
+    window.show()
+    for width, height, pane_width, mode in (
+        (1280, 720, 400, "compact"),
+        (1920, 1080, 850, "horizontal"),
+        (1920, 1080, 400, "compact"),
+        (2560, 1440, 600, "vertical"),
+        (1280, 720, 400, "compact"),
+    ):
+        window.resize(width, height)
+        window._splitter.setSizes([width - pane_width, pane_width])
+        qtbot.waitUntil(lambda expected=mode: window._match_layout_mode == expected)
+        qtbot.wait(20)
+        available = window._match_pane.height() - 18
+        assert window._image_area.height() >= available * 0.45
+        # The window manager may cap large windows at the monitor's work area.
+        assert window.height() <= height
+        assert window._life_counter.life == 15
+        assert window._battle_status.status == BattleStatus.PLAYER_TWO_ADVANTAGE
+        assert window._turn_state.used_actions == frozenset({"charge"})
+        assert window._match_controls_scroll.horizontalScrollBar().maximum() == 0
+        if mode != "compact":
+            assert window._match_controls_scroll.verticalScrollBar().maximum() == 0
+        if mode == "horizontal":
+            assert window._battle_status.x() > window._life_counter.geometry().right()
+        else:
+            assert window._battle_status.y() > window._life_counter.geometry().bottom()
+    window.close()
+
+
+def test_match_layout_has_hysteresis_when_height_crosses_the_boundary(qtbot):
+    window = MainWindow(CardCatalog(cards=()), build_index=False)
+    qtbot.addWidget(window)
+    window.show()
+    window.resize(1280, 1500)
+    window._splitter.setSizes([880, 400])
+    qtbot.waitUntil(lambda: window._match_layout_mode == "vertical")
+    for height in range(1490, 900, -10):
+        window.resize(1280, height)
+        qtbot.wait(5)
+        if window._match_layout_mode == "compact":
+            break
+    assert window._match_layout_mode == "compact"
+    window.resize(1280, height + 10)
+    qtbot.wait(20)
+    assert window._match_layout_mode == "compact"
+    window.resize(1280, height + 100)
+    qtbot.waitUntil(lambda: window._match_layout_mode == "vertical")
+    window.close()
+
+
+def test_compact_controls_preserve_values_and_restore_height(qtbot):
+    counter = LifeCounter()
+    battle = BattleStatusCard()
+    qtbot.addWidget(counter)
+    qtbot.addWidget(battle)
+    counter.adjust(-3)
+    battle.set_status(BattleStatus.PLAYER_TWO_ADVANTAGE)
+    heights = [widget.sizeHint().height() for widget in (counter, battle)]
+    for widget, height in zip((counter, battle), heights, strict=True):
+        widget.set_compact(True)
+        assert widget.sizeHint().height() < height
+        widget.set_compact(False)
+        assert widget.sizeHint().height() == height
+    assert counter.life == 17
+    assert battle.status == BattleStatus.PLAYER_TWO_ADVANTAGE
 
 
 def test_battle_status_contents_are_centered_in_card(qtbot: object) -> None:
@@ -221,7 +332,8 @@ def test_battle_status_contents_are_centered_in_card(qtbot: object) -> None:
 
     assert layout.itemAt(0).spacerItem() is not None
     assert layout.itemAt(layout.count() - 1).spacerItem() is not None
-    for index in (1, 2, 3, 4):
+    assert layout.count() == 5
+    for index in (1, 2):
         assert layout.itemAt(index).alignment() & Qt.AlignmentFlag.AlignCenter
 
 
@@ -244,7 +356,12 @@ def test_turn_actions_toggle_and_reset_without_button_text(qtbot: object) -> Non
 def test_battle_status_starts_even_and_selects_exactly_one_state(qtbot: object) -> None:
     battle_status = BattleStatusCard()
     assert battle_status.status == BattleStatus.EVEN
-    assert battle_status._status_label.text() == "戦況は互角"
+    assert battle_status._status_group.checkedButton().text() == "互角"
+    assert [button.text() for button in battle_status._status_buttons.values()] == [
+        "優勢",
+        "互角",
+        "劣勢",
+    ]
 
     for status in (
         BattleStatus.PLAYER_ONE_ADVANTAGE,
@@ -266,7 +383,7 @@ def test_battle_status_survives_turn_reset_and_language_changes(qtbot: object) -
     panel = TurnStatePanel()
     battle_status = BattleStatusCard()
     battle_status._status_buttons[BattleStatus.PLAYER_TWO_ADVANTAGE].click()
-    assert battle_status._status_label.text() == "PLAYER 2が優勢"
+    assert battle_status._status_group.checkedButton().text() == "劣勢"
 
     panel._action_buttons["switch"].click()
     panel._reset_button.click()
@@ -275,14 +392,14 @@ def test_battle_status_survives_turn_reset_and_language_changes(qtbot: object) -
 
     battle_status.set_language(Language.EN)
     assert battle_status.status == BattleStatus.PLAYER_TWO_ADVANTAGE
-    assert battle_status._status_label.text() == "PLAYER 2 is ahead"
+    assert battle_status._status_group.checkedButton().text() == "Behind"
     assert battle_status._status_buttons[BattleStatus.PLAYER_TWO_ADVANTAGE].isChecked()
     assert battle_status._status_buttons[BattleStatus.EVEN].text() == "Even"
 
     battle_status.set_language(Language.ZH_CN)
-    assert battle_status._status_label.text() == "PLAYER 2占优"
+    assert battle_status._status_group.checkedButton().text() == "劣势"
     battle_status._status_buttons[BattleStatus.EVEN].click()
-    assert battle_status._status_label.text() == "战况均势"
+    assert battle_status._status_group.checkedButton().text() == "均势"
 
 
 def test_turn_action_status_follows_toggle_language_change_and_reset(qtbot: object) -> None:

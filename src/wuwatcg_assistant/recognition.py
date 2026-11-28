@@ -121,21 +121,46 @@ class RecognitionEngine:
     def recognize(
         self,
         frame: Image,
-        click: Point,
+        click: Point | None,
         limit: int = 3,
         region: Polygon | None = None,
+        card_size: tuple[float, float] | None = None,
+        change_mask: Image | None = None,
+        allowed_regions: tuple[Polygon, ...] | None = None,
     ) -> RecognitionResult:
         started = time.perf_counter()
         if not self._index:
             raise RuntimeError("Recognition index has not been built")
 
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        feature_image = gray
+        offset_x, offset_y = 0, 0
+        if click is None and region is not None:
+            points = np.asarray(region)
+            offset_x = max(0, int(np.floor(points[:, 0].min())))
+            offset_y = max(0, int(np.floor(points[:, 1].min())))
+            right = min(gray.shape[1], int(np.ceil(points[:, 0].max())))
+            bottom = min(gray.shape[0], int(np.ceil(points[:, 1].max())))
+            if right <= offset_x or bottom <= offset_y:
+                return RecognitionResult((), _elapsed_ms(started), False)
+            feature_image = gray[offset_y:bottom, offset_x:right]
         frame_sift = cv2.SIFT_create(  # type: ignore[attr-defined]
             nfeatures=self.config.frame_features
         )
-        frame_keypoints, frame_descriptors = frame_sift.detectAndCompute(gray, None)
+        feature_mask = None
+        if allowed_regions is not None:
+            feature_mask = polygon_mask((gray.shape[1], gray.shape[0]), allowed_regions)
+            feature_mask = feature_mask[
+                offset_y : offset_y + feature_image.shape[0],
+                offset_x : offset_x + feature_image.shape[1],
+            ]
+        frame_keypoints, frame_descriptors = frame_sift.detectAndCompute(
+            feature_image, feature_mask
+        )
         if frame_descriptors is None or len(frame_keypoints) < self.config.minimum_good_matches:
             return RecognitionResult((), _elapsed_ms(started), False)
+        for keypoint in frame_keypoints:
+            keypoint.pt = (keypoint.pt[0] + offset_x, keypoint.pt[1] + offset_y)
         if region is not None:
             region_contour = np.asarray(region, dtype=np.float32)
             selected = [
@@ -159,6 +184,21 @@ class RecognitionEngine:
             )
             if candidate is None:
                 continue
+            if allowed_regions is not None and not polygon_center_in_regions(
+                candidate.polygon, allowed_regions
+            ):
+                continue
+            if change_mask is not None and not _covers_changed_area(
+                candidate.polygon, change_mask, (gray.shape[1], gray.shape[0])
+            ):
+                continue
+            if card_size is not None:
+                dimensions = polygon_dimensions(candidate.polygon)
+                if any(
+                    not 0.65 <= actual / expected <= 1.35
+                    for actual, expected in zip(dimensions, card_size, strict=True)
+                ):
+                    continue
             current = best_by_card.get(candidate.card.code)
             if current is None or _candidate_key(candidate) > _candidate_key(current):
                 best_by_card[candidate.card.code] = candidate
@@ -167,14 +207,16 @@ class RecognitionEngine:
         clicked = [candidate for candidate in candidates if candidate.contains_click]
         ranked = clicked if clicked else candidates
         top = tuple(ranked[:limit])
-        return RecognitionResult(top, _elapsed_ms(started), self._is_confident(top))
+        return RecognitionResult(
+            top, _elapsed_ms(started), self._is_confident(top, require_click=click is not None)
+        )
 
     def _match_reference(
         self,
         reference: _IndexedVariant,
         frame_keypoints: Any,
         frame_descriptors: NDArray[Any],
-        click: Point,
+        click: Point | None,
         frame_size: tuple[int, int],
     ) -> RecognitionCandidate | None:
         pairs = self._matcher.knnMatch(reference.descriptors, frame_descriptors, k=2)
@@ -220,7 +262,7 @@ class RecognitionEngine:
         projected, mask = projection
         inliers = int(mask.ravel().sum())
 
-        contains_click = cv2.pointPolygonTest(projected, click, False) >= 0
+        contains_click = click is not None and cv2.pointPolygonTest(projected, click, False) >= 0
         inlier_ratio = inliers / len(good)
         score = inliers + inlier_ratio * 10 + (50 if contains_click else 0)
         polygon = tuple((float(point[0]), float(point[1])) for point in projected)
@@ -297,12 +339,14 @@ class RecognitionEngine:
             return False
         return is_plausible_card_polygon(polygon, frame_size, self.config)
 
-    def _is_confident(self, candidates: tuple[RecognitionCandidate, ...]) -> bool:
+    def _is_confident(
+        self, candidates: tuple[RecognitionCandidate, ...], require_click: bool = True
+    ) -> bool:
         if not candidates:
             return False
         first = candidates[0]
         if (
-            not first.contains_click
+            (require_click and not first.contains_click)
             or first.inliers < self.config.confident_inliers
             or first.inlier_ratio < self.config.confident_inlier_ratio
         ):
@@ -310,6 +354,42 @@ class RecognitionEngine:
         if len(candidates) == 1:
             return True
         return first.score >= candidates[1].score * self.config.confident_score_margin
+
+
+def polygon_mask(frame_size: tuple[int, int], regions: tuple[Polygon, ...]) -> Image:
+    width, height = frame_size
+    mask = np.zeros((height, width), dtype=np.uint8)
+    for region in regions:
+        cv2.fillConvexPoly(mask, np.rint(region).astype(np.int32), 255)
+    return mask
+
+
+def polygon_center_in_regions(polygon: Polygon, regions: tuple[Polygon, ...]) -> bool:
+    center = (sum(p[0] for p in polygon) / 4, sum(p[1] for p in polygon) / 4)
+    return any(
+        cv2.pointPolygonTest(np.asarray(region, dtype=np.float32), center, False) >= 0
+        for region in regions
+    )
+
+
+def _covers_changed_area(polygon: Polygon, change_mask: Image, frame_size: tuple[int, int]) -> bool:
+    """Do not recognize an unchanged neighbor when a card was removed."""
+    height, width = change_mask.shape[:2]
+    points = np.asarray(polygon, dtype=np.float32)
+    points *= np.asarray((width / frame_size[0], height / frame_size[1]))
+    footprint = np.zeros((height, width), dtype=np.uint8)
+    cv2.fillConvexPoly(footprint, points.astype(np.int32), 255)
+    area = np.count_nonzero(footprint)
+    changed = np.count_nonzero((footprint > 0) & (change_mask > 0))
+    return bool(area > 0 and changed / area >= 0.12)
+
+
+def polygon_dimensions(polygon: Polygon) -> tuple[float, float]:
+    points = np.asarray(polygon, dtype=np.float32)
+    sides = np.linalg.norm(points - np.roll(points, -1, axis=0), axis=1)
+    first = float((sides[0] + sides[2]) / 2)
+    second = float((sides[1] + sides[3]) / 2)
+    return min(first, second), max(first, second)
 
 
 def decode_image(path: Path) -> Image:

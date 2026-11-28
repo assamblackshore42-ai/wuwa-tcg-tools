@@ -71,6 +71,29 @@ QPushButton[battleStatus]:focus { border: 2px solid #46e8f6; }
 """
 
 
+REGISTRATION_GUIDE_STYLE = """
+QFrame#recognitionSetup {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #10202d, stop:0.55 #0c1420, stop:1 #0a1019);
+    border: 1px solid #2c4054; border-radius: 18px;
+}
+QLabel#registrationTitle { color: #edf4ff; }
+QLabel#registrationInstruction { color: #bac8da; }
+QLabel#registrationHint { color: #8de7ef; }
+QLabel#registrationHint[error="true"] { color: #ffd166; }
+QPushButton#confirmCardBack {
+    background: #46e8f6; color: #07111c; border: 1px solid #46e8f6;
+    border-radius: 12px; padding: 10px 16px; font-weight: bold;
+}
+QPushButton#confirmCardBack:hover { background: #7df3fc; }
+QPushButton#confirmCardBack:pressed { background: #25c9da; }
+QPushButton#confirmCardBack:focus { border: 2px solid #edf4ff; }
+QPushButton#confirmCardBack:disabled {
+    background: #172333; color: #64748b; border-color: #334155;
+}
+"""
+
+
 def apply_match_palette(widget: QWidget) -> None:
     """Give the surrounding native controls the match-ui dark surface colors."""
     palette = widget.palette()

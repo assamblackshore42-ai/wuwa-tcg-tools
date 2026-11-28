@@ -77,3 +77,19 @@ def test_accepts_convex_card_projection() -> None:
     card = np.asarray([[560, 140], [950, 180], [885, 710], [515, 665]], dtype=np.float32)
 
     assert is_plausible_card_polygon(card, frame_size=(1414, 1836))
+
+
+def test_automatic_recognition_needs_no_click_and_checks_calibrated_size() -> None:
+    catalog = CardCatalog.load(ASSET_DIRECTORY)
+    card = catalog.by_code("BP01-050")
+    engine = RecognitionEngine(CardCatalog(cards=(card,)))
+    engine.build_index()
+    frame = decode_image(card.variants[0].image_path)
+    height, width = frame.shape[:2]
+    result = engine.recognize(frame, None, card_size=(width, height))
+    assert result.is_confident
+    assert result.primary is not None
+    assert result.primary.card.code == card.code
+    assert not result.primary.contains_click
+    rejected = engine.recognize(frame, None, card_size=(width * 0.4, height * 0.4))
+    assert rejected.primary is None

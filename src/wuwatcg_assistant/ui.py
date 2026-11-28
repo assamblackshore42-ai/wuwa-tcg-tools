@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import time
 from enum import StrEnum
 from typing import Any, override
 
@@ -16,6 +17,7 @@ from PySide6.QtCore import (
     Qt,
     QThread,
     QThreadPool,
+    QTimer,
     Signal,
 )
 from PySide6.QtGui import (
@@ -28,16 +30,17 @@ from PySide6.QtGui import (
     QIcon,
     QImage,
     QKeyEvent,
+    QKeySequence,
     QMouseEvent,
     QPainter,
     QPen,
     QPixmap,
     QResizeEvent,
-    QTransform,
 )
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QButtonGroup,
     QColorDialog,
     QComboBox,
@@ -47,22 +50,28 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSpinBox,
     QSplitter,
+    QStackedWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
+from .automatic import CardCalibration, MotionDetector, MotionProposal
 from .camera import CameraController
+from .card_back import CardBackPattern, fixed_card_polygon
+from .card_zones import automatic_card_regions, card_zone_rects
 from .catalog import CardCatalog
+from .guided_setup import GuidedSetup, SetupRequest, SetupStage
 from .i18n import Language, tr
 from .match_theme import (
     MATCH_CONTROLS_STYLE,
     NEUTRAL,
-    OPPONENT,
     PLAYER,
+    REGISTRATION_GUIDE_STYLE,
     TURN,
     USED,
     apply_match_palette,
@@ -82,6 +91,7 @@ from .recognition import (
 class VideoWidget(QWidget):
     source_clicked = Signal(float, float)
     source_region_selected = Signal(object)
+    capture_region_changed = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -92,11 +102,57 @@ class VideoWidget(QWidget):
         self._source_size: tuple[int, int] | None = None
         self._polygon: tuple[Point, Point, Point, Point] | None = None
         self._analysis_region: Polygon | None = None
+        self._motion_regions: tuple[Polygon, ...] = ()
         self._click: Point | None = None
         self._drag_origin: QPointF | None = None
         self._drag_position: QPointF | None = None
         self._recognition_outline_color = QColor("#5ce1e6")
+        self._card_zones_visible = True
+        self._setup_active = False
         self._language = Language.JA
+        self._capture_size: tuple[float, float] | None = None
+        self._capture_center: Point = (0.0, 0.0)
+        self._capture_angle = 0.0
+
+    def set_capture_size(self, size: tuple[float, float] | None) -> None:
+        if size is not None:
+            if self._polygon is not None:
+                self._capture_center = (
+                    sum(p[0] for p in self._polygon) / 4,
+                    sum(p[1] for p in self._polygon) / 4,
+                )
+            elif self._source_size is not None:
+                self._capture_center = (self._source_size[0] / 2, self._source_size[1] / 2)
+            self.set_selection(None)
+        self._capture_size = size
+        self._drag_origin = None
+        self._drag_position = None
+        self.capture_region_changed.emit()
+        self.update()
+
+    def set_capture_center(self, center: Point) -> None:
+        self._capture_center = center
+        self.capture_region_changed.emit()
+        self.update()
+
+    def set_capture_angle(self, angle: float) -> None:
+        self._capture_angle = angle
+        self.capture_region_changed.emit()
+        self.update()
+
+    @property
+    def capture_region(self) -> Polygon | None:
+        if self._capture_size is None:
+            return None
+        return fixed_card_polygon(self._capture_center, self._capture_size, self._capture_angle)
+
+    @property
+    def capture_region_valid(self) -> bool:
+        region = self.capture_region
+        if region is None or self._source_size is None:
+            return False
+        width, height = self._source_size
+        return all(0 <= x <= width and 0 <= y <= height for x, y in region)
 
     def set_frame(self, frame: Image) -> None:
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
@@ -117,6 +173,14 @@ class VideoWidget(QWidget):
         self._analysis_region = analysis_region
         self.update()
 
+    def set_motion_regions(self, regions: tuple[Polygon, ...]) -> None:
+        self._motion_regions = regions
+        self.update()
+
+    @property
+    def motion_regions(self) -> tuple[Polygon, ...]:
+        return self._motion_regions
+
     @property
     def recognition_outline_color(self) -> QColor:
         return QColor(self._recognition_outline_color)
@@ -125,6 +189,18 @@ class VideoWidget(QWidget):
         if not color.isValid():
             return
         self._recognition_outline_color = QColor(color)
+        self.update()
+
+    @property
+    def card_zones_visible(self) -> bool:
+        return self._card_zones_visible
+
+    def set_card_zones_visible(self, visible: bool) -> None:
+        self._card_zones_visible = visible
+        self.update()
+
+    def set_setup_active(self, active: bool) -> None:
+        self._setup_active = active
         self.update()
 
     def set_language(self, language: Language) -> None:
@@ -153,6 +229,12 @@ class VideoWidget(QWidget):
 
     @override
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        if self._capture_size is not None and event.button() == Qt.MouseButton.LeftButton:
+            point = self.map_to_source(event.position())
+            if point is not None:
+                self.set_capture_center(point)
+            event.accept()
+            return
         if (
             event.button() == Qt.MouseButton.LeftButton
             and self.map_to_source(event.position()) is not None
@@ -164,6 +246,13 @@ class VideoWidget(QWidget):
 
     @override
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._capture_size is not None:
+            if event.buttons() & Qt.MouseButton.LeftButton:
+                point = self.map_to_source(self._clamp_to_video(event.position()))
+                if point is not None:
+                    self.set_capture_center(point)
+            event.accept()
+            return
         if self._drag_origin is not None:
             self._drag_position = self._clamp_to_video(event.position())
             self.update()
@@ -171,6 +260,13 @@ class VideoWidget(QWidget):
 
     @override
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._capture_size is not None:
+            if event.button() == Qt.MouseButton.LeftButton:
+                point = self.map_to_source(self._clamp_to_video(event.position()))
+                if point is not None:
+                    self.set_capture_center(point)
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton and self._drag_origin is not None:
             end = self._clamp_to_video(event.position())
             distance = math.hypot(end.x() - self._drag_origin.x(), end.y() - self._drag_origin.y())
@@ -203,6 +299,16 @@ class VideoWidget(QWidget):
 
         target = self._target_rect()
         painter.drawPixmap(target, self._pixmap, QRectF(self._pixmap.rect()))
+        if self._card_zones_visible and not self._setup_active:
+            self._draw_card_zones(painter, target)
+        region = self.capture_region
+        if region is not None:
+            color = QColor("#ffd166" if self.capture_region_valid else "#ff5263")
+            self._draw_source_polygon(painter, target, region, QPen(color, 3))
+        for region in self._motion_regions:
+            self._draw_source_polygon(
+                painter, target, region, QPen(QColor("#ff9f43"), 2, Qt.PenStyle.DashLine)
+            )
         if self._analysis_region is not None:
             self._draw_source_polygon(
                 painter,
@@ -226,6 +332,33 @@ class VideoWidget(QWidget):
             painter.setPen(QPen(QColor("#ffd166"), 2, Qt.PenStyle.DashLine))
             painter.setBrush(QBrush(QColor(255, 209, 102, 35)))
             painter.drawRect(QRectF(self._drag_origin, self._drag_position).normalized())
+
+    def _draw_card_zones(self, painter: QPainter, target: QRectF) -> None:
+        scale = min(target.width() / 1500, target.height() / 820)
+        painter.save()
+        painter.setClipRect(target)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor("white"), 2))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        font = QFont(self.font())
+        font.setPixelSize(max(9, round(23 * scale)))
+        font.setBold(True)
+        painter.setFont(font)
+        for key, (x, y, width, height) in card_zone_rects(target.width(), target.height()):
+            rect = QRectF(
+                target.left() + x,
+                target.top() + y,
+                width,
+                height,
+            )
+            painter.drawRoundedRect(rect, 5 * scale, 5 * scale)
+            label = rect.adjusted(4, 0, -4, -max(5, 12 * scale))
+            painter.drawText(
+                label,
+                Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom,
+                tr(self._language, key),
+            )
+        painter.restore()
 
     def _target_rect(self) -> QRectF:
         if self._source_size is None:
@@ -357,7 +490,8 @@ class LifeCounter(QWidget):
         self._title = QLabel()
         heading = QVBoxLayout()
         heading.setSpacing(3)
-        heading.addWidget(section_kicker("LIFE POINT", PLAYER))
+        self._kicker = section_kicker("LIFE POINT", PLAYER)
+        heading.addWidget(self._kicker)
         heading.addWidget(self._title)
         header.addLayout(heading)
         header.addStretch()
@@ -403,6 +537,8 @@ class LifeCounter(QWidget):
 
         self._reset_button = QPushButton()
         self._reset_button.clicked.connect(self.reset)
+        self._card_layout = card_layout
+        self._header_layout = header
 
         card_layout.addLayout(header)
         card_layout.addLayout(counter_row)
@@ -422,6 +558,24 @@ class LifeCounter(QWidget):
     @property
     def life(self) -> int:
         return self._value.value()
+
+    def set_compact(self, compact: bool) -> None:
+        self._kicker.setVisible(not compact)
+        self._card_layout.removeWidget(self._reset_button)
+        self._header_layout.removeWidget(self._reset_button)
+        if compact:
+            self._header_layout.insertWidget(2, self._reset_button)
+        else:
+            self._card_layout.addWidget(self._reset_button)
+        margin = 10 if compact else 18
+        self._card_layout.setContentsMargins(
+            14 if compact else 22, margin, 14 if compact else 22, margin
+        )
+        self._card_layout.setSpacing(6 if compact else 12)
+        self._card.updateGeometry()
+        outer_layout = self.layout()
+        assert outer_layout is not None
+        outer_layout.invalidate()
 
     @property
     def counter_visible(self) -> bool:
@@ -689,21 +843,13 @@ class BattleStatusCard(QWidget):
         card_layout.setContentsMargins(18, 18, 18, 18)
         card_layout.setSpacing(6)
         card_layout.addStretch()
-        card_layout.addWidget(
-            section_kicker("BATTLE STATUS", NEUTRAL), 0, Qt.AlignmentFlag.AlignCenter
-        )
+        self._kicker = section_kicker("BATTLE STATUS", NEUTRAL)
+        card_layout.addWidget(self._kicker, 0, Qt.AlignmentFlag.AlignCenter)
         self._title = QLabel()
         self._title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._title.setWordWrap(True)
         card_layout.addWidget(self._title, 0, Qt.AlignmentFlag.AlignCenter)
 
-        self._status_icon = QLabel()
-        self._status_icon.setFixedSize(24, 24)
-        card_layout.addWidget(self._status_icon, 0, Qt.AlignmentFlag.AlignCenter)
-
-        self._status_label = QLabel()
-        self._status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        card_layout.addWidget(self._status_label, 0, Qt.AlignmentFlag.AlignCenter)
         options = QFrame()
         options.setObjectName("battleStatusOptions")
         options_layout = QHBoxLayout(options)
@@ -725,6 +871,8 @@ class BattleStatusCard(QWidget):
             options_layout.addWidget(button, 1)
         card_layout.addWidget(options)
         card_layout.addStretch()
+        self._card_layout = card_layout
+        self._options = options
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -736,9 +884,21 @@ class BattleStatusCard(QWidget):
     def status(self) -> BattleStatus:
         return self._status
 
+    def set_compact(self, compact: bool) -> None:
+        self._kicker.setVisible(not compact)
+        self._card_layout.setContentsMargins(
+            10 if compact else 18, 8 if compact else 18, 10 if compact else 18, 8 if compact else 18
+        )
+        self._card_layout.setDirection(
+            QBoxLayout.Direction.LeftToRight if compact else QBoxLayout.Direction.TopToBottom
+        )
+        self._card.updateGeometry()
+        outer_layout = self.layout()
+        assert outer_layout is not None
+        outer_layout.invalidate()
+
     def set_base_font_size(self, base_size: float) -> None:
         _apply_ui_font(self._title, base_size, UiFontRole.SECTION_TITLE)
-        _apply_ui_font(self._status_label, base_size, UiFontRole.EMPHASIS)
         for button in self._status_buttons.values():
             _apply_ui_font(button, base_size, UiFontRole.LABEL)
             button.setMinimumWidth(button.fontMetrics().horizontalAdvance(button.text()) + 24)
@@ -757,21 +917,6 @@ class BattleStatusCard(QWidget):
     def set_status(self, status: BattleStatus) -> None:
         self._status = status
         self._status_buttons[status].setChecked(True)
-        color = {
-            BattleStatus.PLAYER_ONE_ADVANTAGE: PLAYER,
-            BattleStatus.EVEN: NEUTRAL,
-            BattleStatus.PLAYER_TWO_ADVANTAGE: OPPONENT,
-        }[status]
-        icon = _lucide_icon(
-            "minus" if status == BattleStatus.EVEN else "trending-up", QColor(color)
-        )
-        pixmap = icon.pixmap(24, 24)
-        if status == BattleStatus.PLAYER_TWO_ADVANTAGE:
-            pixmap = pixmap.transformed(QTransform().scale(-1, 1))
-        self._status_icon.setPixmap(pixmap)
-        label_key = next(key for value, key, _ in self.OPTIONS if value == status)
-        self._status_label.setText(tr(self._language, label_key))
-        self._status_label.setStyleSheet(f"color: {color};")
 
 
 class _IndexWorker(QThread):
@@ -811,8 +956,12 @@ class _RecognitionTask(QRunnable):
         request_id: int,
         engine: RecognitionEngine,
         frame: Image,
-        click: Point,
+        click: Point | None,
         region: Polygon | None,
+        card_size: tuple[float, float] | None = None,
+        change_mask: Image | None = None,
+        search_regions: tuple[Polygon, ...] | None = None,
+        allowed_regions: tuple[Polygon, ...] | None = None,
     ) -> None:
         super().__init__()
         self.signals = _RecognitionSignals()
@@ -821,14 +970,92 @@ class _RecognitionTask(QRunnable):
         self._frame = frame
         self._click = click
         self._region = region
+        self._card_size = card_size
+        self._change_mask = change_mask
+        self._search_regions = search_regions
+        self._allowed_regions = allowed_regions
 
     def run(self) -> None:
+        started = time.perf_counter()
         try:
-            result = self._engine.recognize(self._frame, self._click, region=self._region)
+            result = RecognitionResult((), 0, False)
+            for region in self._search_regions or (self._region,):
+                attempt = self._engine.recognize(
+                    self._frame,
+                    self._click,
+                    region=region,
+                    card_size=self._card_size,
+                    change_mask=self._change_mask,
+                    allowed_regions=self._allowed_regions,
+                )
+                if attempt.is_confident:
+                    result = attempt
+                    break
+                if attempt.primary is not None and (
+                    result.primary is None or attempt.primary.score > result.primary.score
+                ):
+                    result = attempt
+            result = RecognitionResult(
+                result.candidates, (time.perf_counter() - started) * 1000, result.is_confident
+            )
         except Exception as error:  # noqa: BLE001
             self.signals.failed.emit(self._request_id, str(error))
             return
         self.signals.completed.emit(self._request_id, result)
+
+
+class RegistrationSteps(QWidget):
+    """Keep the active and completed registration steps visible together."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._state: tuple[SetupStage | None, Language] | None = None
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+        self._badges: list[QLabel] = []
+        self._labels: list[QLabel] = []
+        for index in range(2):
+            if index:
+                line = QFrame()
+                line.setFixedHeight(1)
+                line.setMinimumWidth(12)
+                line.setStyleSheet("background: #334155; border: none;")
+                row.addWidget(line, 1)
+            badge = QLabel(str(index + 1))
+            badge.setFixedSize(32, 32)
+            badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            _apply_ui_font(badge, DEFAULT_UI_BASE_FONT_PT, UiFontRole.EMPHASIS)
+            label = QLabel()
+            _apply_ui_font(label, DEFAULT_UI_BASE_FONT_PT, UiFontRole.LABEL)
+            self._badges.append(badge)
+            self._labels.append(label)
+            row.addWidget(badge)
+            row.addWidget(label)
+
+    def set_stage(self, stage: SetupStage | None, language: Language) -> None:
+        if self._state == (stage, language):
+            return
+        self._state = stage, language
+        current = {None: -1, SetupStage.FRONT: 0, SetupStage.BACK: 1, SetupStage.READY: 2}[stage]
+        names = (tr(language, "guided_step_card"), tr(language, "guided_step_back"))
+        for index, (badge, label, name) in enumerate(
+            zip(self._badges, self._labels, names, strict=True)
+        ):
+            completed = index < current
+            active = index == current
+            color = PLAYER if active or completed else "#64748b"
+            badge.setText("✓" if completed else str(index + 1))
+            badge.setStyleSheet(
+                f"color: {color}; border: 2px solid {color}; border-radius: 16px;"
+                f"background: {'#102a35' if active else 'transparent'};"
+            )
+            label.setText(name)
+            label_color = PLAYER if active else NEUTRAL if completed else "#64748b"
+            label.setStyleSheet(f"color: {label_color};")
+        # Screen readers receive the same sequence and completion information.
+        self.setAccessibleName(tr(language, "guided_progress", current=max(1, min(2, current + 1))))
 
 
 class MainWindow(QMainWindow):
@@ -856,6 +1083,28 @@ class MainWindow(QMainWindow):
         self._index_ready = False
         self._thread_pool = QThreadPool(self)
         self._thread_pool.setMaxThreadCount(1)
+        self._calibration: CardCalibration | None = None
+        self._back_pattern: CardBackPattern | None = None
+        self._back_sample_region: Polygon | None = None
+        self._back_status_key = "back_unset"
+        self._back_capture_error = False
+        self._setup: GuidedSetup | None = None
+        self._setup_job: tuple[int, GuidedSetup, SetupRequest] | None = None
+        self._motion: MotionDetector | None = None
+        self._motion_tick = 0.0
+        self._auto_job: tuple[int, MotionDetector, Polygon, int] | None = None
+        self._auto_regions: list[Polygon] = []
+        self._auto_proposals: dict[Polygon, MotionProposal] = {}
+        self._motion_outlines: list[MotionProposal] = []
+        self._auto_region_revisions: dict[Polygon, int] = {}
+        self._auto_change_mask: Image | None = None
+        self._auto_attempts = 0
+        self._auto_previous: RecognitionCandidate | None = None
+        self._auto_found: list[RecognitionCandidate] = []
+        self._auto_found_revisions: dict[Polygon, tuple[Polygon, int]] = {}
+        self._auto_next_attempt = 0.0
+        self._auto_status_key = "guided_required"
+        self._auto_status_values: dict[str, Any] = {}
 
         self._video = VideoWidget()
         self._settings_button = QToolButton()
@@ -872,6 +1121,14 @@ class MainWindow(QMainWindow):
         self._settings_menu.addAction(self._outline_color_action)
         self._language_menu = QMenu(self._settings_menu)
         self._settings_menu.addMenu(self._language_menu)
+        self._card_zones_action = QAction(self._settings_menu)
+        self._card_zones_action.setCheckable(True)
+        self._card_zones_action.setShortcut(QKeySequence("Ctrl+H"))
+        self._card_zones_action.setAutoRepeat(False)
+        self.addAction(self._card_zones_action)
+        self._card_zones_action.setChecked(self._video.card_zones_visible)
+        self._card_zones_action.toggled.connect(self._video.set_card_zones_visible)
+        self._settings_menu.addAction(self._card_zones_action)
         self._language_action_group = QActionGroup(self._language_menu)
         self._language_action_group.setExclusive(True)
         self._language_actions: dict[Language, QAction] = {}
@@ -893,6 +1150,17 @@ class MainWindow(QMainWindow):
         self._camera_button.clicked.connect(self._toggle_camera)
         self._status = QLabel()
         self._status.setWordWrap(True)
+        self._auto_mode = QComboBox()
+        self._auto_mode.setEnabled(False)
+        self._auto_mode.currentIndexChanged.connect(self._change_auto_mode)
+        self._baseline_button = QPushButton()
+        self._baseline_button.setEnabled(False)
+        self._baseline_button.clicked.connect(self._reset_auto_baseline)
+        self._auto_status = QLabel()
+        self._auto_status.setWordWrap(True)
+        self._back_preview = QLabel()
+        self._back_status = QLabel()
+        self._back_status.setWordWrap(True)
 
         self._card_image = ScalableImageLabel()
         self._card_image.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -908,6 +1176,10 @@ class MainWindow(QMainWindow):
         self._life_counter = LifeCounter()
         self._battle_status = BattleStatusCard()
         self._turn_state = TurnStatePanel()
+        self._match_layout_mode = "compact"
+        self._match_layout_timer = QTimer(self)
+        self._match_layout_timer.setSingleShot(True)
+        self._match_layout_timer.timeout.connect(self._update_match_layout)
 
         self._build_layout()
         self._camera.frame_ready.connect(self._on_frame)
@@ -947,6 +1219,12 @@ class MainWindow(QMainWindow):
 
     @override
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if watched is self._match_pane and event.type() in (
+            QEvent.Type.Resize,
+            QEvent.Type.LayoutRequest,
+            QEvent.Type.Show,
+        ):
+            self._match_layout_timer.start(0)
         # Handle the same keys regardless of which match control has focus,
         # including the spin box, whose arrow keys otherwise move its cursor.
         if (
@@ -979,30 +1257,96 @@ class MainWindow(QMainWindow):
 
         left_layout = QVBoxLayout()
         left_layout.addLayout(controls)
+        controls.addWidget(self._auto_mode)
+        controls.addWidget(self._baseline_button)
         left_layout.addWidget(self._video, 1)
+        self._setup_panel = QFrame()
+        self._setup_panel.setObjectName("recognitionSetup")
+        self._setup_panel.setStyleSheet(MATCH_CONTROLS_STYLE + REGISTRATION_GUIDE_STYLE)
+        setup = QVBoxLayout(self._setup_panel)
+        setup.setContentsMargins(24, 24, 24, 24)
+        setup.setSpacing(12)
+        self._setup_steps = RegistrationSteps()
+        setup.addWidget(self._setup_steps)
+        setup.addSpacing(12)
+        self._setup_title = QLabel()
+        self._setup_title.setObjectName("registrationTitle")
+        self._setup_title.setWordWrap(True)
+        _apply_ui_font(self._setup_title, 20, UiFontRole.BODY)
+        title_font = QFont(self._setup_title.font())
+        title_font.setBold(True)
+        self._setup_title.setFont(title_font)
+        setup.addWidget(self._setup_title)
+        self._setup_instruction = QLabel()
+        self._setup_instruction.setObjectName("registrationInstruction")
+        self._setup_instruction.setWordWrap(True)
+        _apply_ui_font(self._setup_instruction, DEFAULT_UI_BASE_FONT_PT, UiFontRole.BODY)
+        setup.addWidget(self._setup_instruction)
+        self._setup_hint = QLabel()
+        self._setup_hint.setObjectName("registrationHint")
+        self._setup_hint.setWordWrap(True)
+        _apply_ui_font(self._setup_hint, DEFAULT_UI_BASE_FONT_PT, UiFontRole.LABEL)
+        setup.addWidget(self._setup_hint)
+        # Keep captured data available without competing with the next action.
+        self._size_status = QLabel(self._setup_panel)
+        self._size_status.setWordWrap(True)
+        self._size_status.hide()
+        for detail in (self._back_preview, self._back_status):
+            detail.setParent(self._setup_panel)
+            detail.hide()
+        self._confirm_back_button = QPushButton()
+        self._confirm_back_button.setObjectName("confirmCardBack")
+        self._confirm_back_button.setMinimumHeight(46)
+        _apply_ui_font(self._confirm_back_button, DEFAULT_UI_BASE_FONT_PT, UiFontRole.EMPHASIS)
+        self._confirm_back_button.clicked.connect(self._confirm_setup_back)
+        setup.addStretch()
+        setup.addWidget(self._confirm_back_button)
+        left_layout.addWidget(self._auto_status)
         left_layout.addWidget(self._status)
         left = QWidget()
         left.setLayout(left_layout)
 
         right_layout = QVBoxLayout()
-        right_layout.addWidget(self._card_image, 1)
+        self._match_pane_layout = right_layout
+        self._image_area = QStackedWidget()
+        self._image_area.addWidget(self._card_image)
+        self._image_area.addWidget(self._setup_panel)
+        self._image_area.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
+        right_layout.addWidget(self._image_area, 1)
         candidate_layout = QHBoxLayout()
         self._candidate_label = QLabel()
         candidate_layout.addWidget(self._candidate_label)
         candidate_layout.addWidget(self._candidate_selector, 1)
         right_layout.addLayout(candidate_layout)
-        player_state_layout = QHBoxLayout()
+        player_state_layout = QVBoxLayout()
+        self._player_state_layout = player_state_layout
         player_state_layout.setContentsMargins(0, 0, 0, 0)
         player_state_layout.setSpacing(8)
-        player_state_layout.addWidget(self._life_counter, 5)
-        player_state_layout.addWidget(self._battle_status, 3)
+        player_state_layout.addWidget(self._life_counter)
+        player_state_layout.addWidget(self._battle_status)
         self._player_state_row = QWidget()
         self._player_state_row.setLayout(player_state_layout)
-        right_layout.addWidget(self._player_state_row)
-        right_layout.addWidget(self._turn_state)
+        self._match_controls = QWidget()
+        match_controls_layout = QVBoxLayout(self._match_controls)
+        match_controls_layout.setContentsMargins(0, 0, 0, 0)
+        match_controls_layout.addWidget(self._player_state_row)
+        match_controls_layout.addWidget(self._turn_state)
+        self._match_controls_scroll = QScrollArea()
+        self._match_controls_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._match_controls_scroll.setWidgetResizable(True)
+        self._match_controls_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self._match_controls_scroll.setWidget(self._match_controls)
+        right_layout.addWidget(self._match_controls_scroll)
         right = QWidget()
         right.setLayout(right_layout)
-        right.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        right.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
+        self._match_pane = right
+        self._player_state_row.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        # Start small so the initial minimum size does not prevent HD windows.
+        self._life_counter.set_compact(True)
+        self._battle_status.set_compact(True)
 
         self._splitter = QSplitter()
         self._splitter.addWidget(left)
@@ -1013,6 +1357,73 @@ class MainWindow(QMainWindow):
         self._splitter.setStretchFactor(1, 1)
         self._splitter.setSizes([900, 380])
         self.setCentralWidget(self._splitter)
+
+    def _measure_match_controls(self) -> None:
+        # Measure using the current translation and font, independent of the active mode.
+        self._life_counter.set_compact(False)
+        self._battle_status.set_compact(False)
+        self._normal_life_size = self._life_counter._card.sizeHint()
+        self._normal_battle_size = self._battle_status.sizeHint()
+        compact = self._match_layout_mode == "compact"
+        self._life_counter.set_compact(compact)
+        self._battle_status.set_compact(compact)
+        self._match_layout_timer.start(0)
+
+    def _update_match_layout(self) -> None:
+        layout = self._match_pane_layout
+        margins = layout.contentsMargins()
+        height = self._match_pane.height() - margins.top() - margins.bottom()
+        width = self._match_pane.width() - margins.left() - margins.right()
+        overhead = max(
+            self._candidate_label.sizeHint().height(), self._candidate_selector.sizeHint().height()
+        )
+        overhead += self._turn_state.sizeHint().height() + 3 * layout.spacing()
+        budget = height * 0.55 - overhead
+        life = (
+            self._normal_life_size
+            if self._life_counter.counter_visible
+            else self._life_counter._show_button.sizeHint()
+        )
+        battle = self._normal_battle_size
+        gap = self._player_state_layout.spacing()
+        # Require extra room before expanding, but shrink as soon as space runs out.
+        vertical_margin = 0 if self._match_layout_mode == "vertical" else 24
+        horizontal_margin = 0 if self._match_layout_mode == "horizontal" else 24
+        if life.height() + battle.height() + gap + vertical_margin <= budget:
+            mode = "vertical"
+        elif (
+            max(life.height(), battle.height()) + horizontal_margin <= budget
+            and life.width() + battle.width() + gap + horizontal_margin <= width
+        ):
+            mode = "horizontal"
+        else:
+            mode = "compact"
+        if mode != self._match_layout_mode:
+            self._match_layout_mode = mode
+            self._life_counter.set_compact(mode == "compact")
+            self._battle_status.set_compact(mode == "compact")
+            self._player_state_layout.setDirection(
+                QBoxLayout.Direction.LeftToRight
+                if mode == "horizontal"
+                else QBoxLayout.Direction.TopToBottom
+            )
+        # Very short windows scroll the controls instead of squeezing the card image away.
+        candidate_height = max(
+            self._candidate_label.sizeHint().height(), self._candidate_selector.sizeHint().height()
+        )
+        controls_budget = max(0, int(height * 0.55) - candidate_height - 2 * layout.spacing())
+        life_height = self._life_counter.sizeHint().height()
+        battle_height = self._battle_status.sizeHint().height()
+        state_height = (
+            max(life_height, battle_height)
+            if mode == "horizontal"
+            else life_height + battle_height + gap
+        )
+        controls_height = min(
+            state_height + self._turn_state.sizeHint().height() + layout.spacing(), controls_budget
+        )
+        if self._match_controls_scroll.height() != controls_height:
+            self._match_controls_scroll.setFixedHeight(controls_height)
 
     def _choose_recognition_outline_color(self) -> None:
         color = QColorDialog.getColor(
@@ -1030,9 +1441,20 @@ class MainWindow(QMainWindow):
         self._settings_button.setAccessibleName(tr(language, "settings"))
         self._outline_color_action.setText(tr(language, "recognition_outline_color"))
         self._language_menu.setTitle(tr(language, "language"))
+        self._card_zones_action.setText(tr(language, "card_zones"))
         self._language_actions[language].setChecked(True)
         self._input_label.setText(tr(language, "input"))
         self._candidate_label.setText(tr(language, "recognition_candidates"))
+        self._update_setup_status()
+        self._baseline_button.setText(tr(language, "auto_baseline"))
+        mode = max(0, self._auto_mode.currentIndex())
+        self._auto_mode.blockSignals(True)
+        self._auto_mode.clear()
+        for key in ("auto_manual", "auto_test", "auto_recognize"):
+            self._auto_mode.addItem(tr(language, key))
+        self._auto_mode.setCurrentIndex(mode)
+        self._auto_mode.blockSignals(False)
+        self._set_auto_status(self._auto_status_key, **self._auto_status_values)
         self._camera_button.setText(
             tr(language, "camera_stop" if self._camera.is_active else "camera_start")
         )
@@ -1040,6 +1462,7 @@ class MainWindow(QMainWindow):
         self._life_counter.set_language(language)
         self._turn_state.set_language(language)
         self._battle_status.set_language(language)
+        self._measure_match_controls()
         if not self._candidates:
             self._candidate_selector.blockSignals(True)
             self._candidate_selector.clear()
@@ -1066,6 +1489,7 @@ class MainWindow(QMainWindow):
     def _on_index_ready(self) -> None:
         self._index_ready = True
         self._set_status("ready", count=self._engine.indexed_variant_count)
+        self._update_setup_status()
 
     def _on_index_failed(self, message: str) -> None:
         self._set_status("index_failed", message=message)
@@ -1085,6 +1509,8 @@ class MainWindow(QMainWindow):
         self._camera.start(device_id)
 
     def _stop_camera(self) -> None:
+        self._invalidate_calibration()
+        self._latest_frame = None
         self._camera.stop()
         self._camera_selector.setEnabled(self._camera_selector.count() > 0)
         self._camera_button.setText(tr(self._language, "camera_start"))
@@ -1114,6 +1540,8 @@ class MainWindow(QMainWindow):
         self._camera_button.setEnabled(bool(devices))
 
     def _on_camera_error(self, message: str) -> None:
+        self._invalidate_calibration()
+        self._latest_frame = None
         if message == "選択したカメラがWindows上で見つかりません。":
             self._set_status("selected_camera_missing")
         elif message == "カメラの開始に失敗しました。":
@@ -1125,11 +1553,278 @@ class MainWindow(QMainWindow):
         self._camera_button.setText(tr(self._language, "camera_start"))
 
     def _on_camera_opened(self, _message: str) -> None:
+        self._invalidate_calibration()
         self._set_status("camera_in_use", device=self._camera_selector.currentText())
 
     def _on_frame(self, frame: Image) -> None:
         self._latest_frame = frame.copy()
         self._video.set_frame(frame)
+        height, width = frame.shape[:2]
+        if (self._setup is not None and self._setup.frame_size != (width, height)) or (
+            self._calibration is not None and self._calibration.frame_size != (width, height)
+        ):
+            self._invalidate_calibration()
+        if self._calibration is None:
+            if self._setup is None:
+                self._setup = GuidedSetup((width, height))
+            self._advance_setup(frame, time.monotonic())
+            return
+        if self._motion is None or self._auto_mode.currentIndex() == 0:
+            return
+        now = time.monotonic()
+        if now - self._motion_tick < 0.05:
+            return
+        self._motion_tick = now
+        observation = self._motion.update(frame, now)
+        if observation.state == "recalibrate":
+            self._invalidate_calibration()
+            self._set_auto_status("auto_recalibrate")
+            return
+        self._discard_changed_auto_regions()
+        self._motion_outlines = [
+            proposal
+            for proposal in self._motion_outlines
+            if self._motion.is_region_still(proposal.still_region)
+        ]
+        self._motion_outlines = (self._motion_outlines + list(observation.proposals))[-8:]
+        self._video.set_motion_regions(
+            tuple(proposal.recognition_regions[0] for proposal in self._motion_outlines)
+        )
+        if observation.regions:
+            self._set_auto_status(
+                "auto_changed",
+                count=len(observation.regions),
+                ratio=observation.changed_ratio * 100,
+            )
+            if self._auto_mode.currentIndex() == 2:
+                if not self._auto_regions:
+                    self._auto_change_mask = observation.change_mask
+                    self._auto_attempts = 0
+                    self._auto_previous = None
+                    self._auto_found.clear()
+                    self._auto_found_revisions.clear()
+                elif observation.change_mask is not None:
+                    self._auto_change_mask = (
+                        observation.change_mask
+                        if self._auto_change_mask is None
+                        else cv2.bitwise_or(self._auto_change_mask, observation.change_mask)
+                    )
+                for proposal in observation.proposals:
+                    region = proposal.still_region
+                    if len(self._auto_regions) >= 8:
+                        break
+                    if region not in self._auto_regions:
+                        self._auto_regions.append(region)
+                        self._auto_proposals[region] = proposal
+                        self._auto_region_revisions[region] = self._motion.region_revision(region)
+        elif observation.state in ("moving", "settling") and not self._auto_regions:
+            self._set_auto_status("auto_" + observation.state)
+        elif self._auto_status_key in ("auto_moving", "auto_settling"):
+            self._set_auto_status("auto_watching")
+        self._schedule_auto_recognition(now)
+
+    def _discard_changed_auto_regions(self) -> None:
+        if self._motion is None:
+            return
+        first = self._auto_regions[0] if self._auto_regions else None
+        self._auto_regions = [
+            region
+            for region in self._auto_regions
+            if self._auto_region_revisions.get(region, self._motion.region_revision(region))
+            == self._motion.region_revision(region)
+        ]
+        self._auto_region_revisions = {
+            region: version
+            for region, version in self._auto_region_revisions.items()
+            if region in self._auto_regions
+        }
+        self._auto_proposals = {
+            region: proposal
+            for region, proposal in self._auto_proposals.items()
+            if region in self._auto_regions
+        }
+        if first is not None and (not self._auto_regions or self._auto_regions[0] != first):
+            self._auto_attempts = 0
+            self._auto_previous = None
+            self._auto_next_attempt = 0.0
+        self._auto_found = [
+            item
+            for item in self._auto_found
+            if self._motion.region_revision(self._auto_found_revisions[item.polygon][0])
+            == self._auto_found_revisions[item.polygon][1]
+        ]
+        self._auto_found_revisions = {
+            item.polygon: self._auto_found_revisions[item.polygon] for item in self._auto_found
+        }
+
+    def _set_auto_status(self, key: str, **values: Any) -> None:
+        self._auto_status_key = key
+        self._auto_status_values = values
+        self._auto_status.setText(tr(self._language, key, **values))
+
+    def _cancel_auto_requests(self) -> None:
+        self._request_id += 1
+        self._thread_pool.clear()
+        self._auto_regions.clear()
+        self._auto_proposals.clear()
+        self._motion_outlines.clear()
+        self._auto_region_revisions.clear()
+        self._auto_change_mask = None
+        self._auto_found.clear()
+        self._auto_found_revisions.clear()
+        self._auto_previous = None
+        self._auto_job = None
+        # Running workers finish normally; their generation/identity is checked.
+
+    def _invalidate_calibration(self) -> None:
+        self._setup = None
+        self._setup_job = None
+        self._back_capture_error = False
+        self._video.set_setup_active(False)
+        self._cancel_auto_requests()
+        self._calibration = None
+        self._motion = None
+        self._clear_back_pattern(reset=False)
+        self._update_setup_status()
+        self._auto_mode.setCurrentIndex(0)
+        self._auto_mode.setEnabled(False)
+        self._baseline_button.setEnabled(False)
+        self._video.set_motion_regions(())
+        self._video.set_selection(None)
+        self._set_auto_status("guided_required")
+
+    def _apply_calibration(self, calibration: CardCalibration) -> None:
+        self._setup = None
+        self._setup_job = None
+        self._video.set_setup_active(False)
+        self._calibration = calibration
+        self._update_setup_status()
+        self._clear_back_pattern(reset=False)
+        self._auto_mode.setEnabled(True)
+        self._baseline_button.setEnabled(True)
+        self._auto_mode.setCurrentIndex(1)
+        self._reset_auto_baseline()
+
+    def _change_auto_mode(self, _index: int) -> None:
+        self._reset_auto_baseline()
+
+    def _reset_auto_baseline(self) -> None:
+        self._cancel_auto_requests()
+        known_backs = (self._back_sample_region,) if self._back_sample_region is not None else ()
+        self._motion = (
+            MotionDetector(
+                self._calibration,
+                back_pattern=self._back_pattern,
+                known_backs=known_backs,
+                allowed_regions=automatic_card_regions(self._calibration.frame_size),
+            )
+            if self._calibration
+            else None
+        )
+        self._motion_tick = 0.0
+        self._video.set_motion_regions(())
+        if self._calibration is not None:
+            short, long = self._calibration.card_size
+            if self._auto_mode.currentIndex() == 0:
+                self._set_auto_status("auto_paused")
+            else:
+                self._set_auto_status("auto_ready", short=short, long=long)
+
+    def _schedule_auto_recognition(self, now: float) -> None:
+        if (
+            not self._auto_regions
+            or self._auto_job is not None
+            or self._motion is None
+            or self._calibration is None
+            or self._thread_pool.activeThreadCount() > 0
+            or not self._index_ready
+            or now < self._auto_next_attempt
+            or self._latest_frame is None
+        ):
+            return
+        if not self._motion.is_region_still(self._auto_regions[0]):
+            return
+        self._request_id += 1
+        region = self._auto_regions[0]
+        proposal = self._auto_proposals.get(region)
+        self._auto_job = (
+            self._request_id,
+            self._motion,
+            region,
+            self._motion.region_revision(region),
+        )
+        self._auto_attempts += 1
+        task = _RecognitionTask(
+            self._request_id,
+            self._engine,
+            self._latest_frame.copy(),
+            None,
+            self._auto_regions[0],
+            self._calibration.card_size,
+            self._auto_change_mask,
+            proposal.recognition_regions if proposal is not None else None,
+            allowed_regions=automatic_card_regions(self._calibration.frame_size),
+        )
+        task.signals.completed.connect(self._on_recognition_completed)
+        task.signals.failed.connect(self._on_recognition_failed)
+        self._set_auto_status("auto_checking")
+        self._thread_pool.start(task)
+
+    def _complete_auto_recognition(self, request_id: int, result: RecognitionResult) -> None:
+        job = self._auto_job
+        self._auto_job = None
+        if (
+            job is None
+            or request_id != self._request_id
+            or job[1] is not self._motion
+            or not self._auto_regions
+            or job[2] != self._auto_regions[0]
+            or job[3] != self._motion.region_revision(job[2])
+            or self._auto_mode.currentIndex() != 2
+        ):
+            return
+        candidate = result.primary if result.is_confident else None
+        previous = self._auto_previous
+        self._auto_previous = candidate
+        same = False
+        if candidate is not None and previous is not None:
+            first = candidate.polygon
+            second = previous.polygon
+            distance = math.hypot(
+                sum(p[0] for p in first) / 4 - sum(p[0] for p in second) / 4,
+                sum(p[1] for p in first) / 4 - sum(p[1] for p in second) / 4,
+            )
+            tolerance = self._calibration.card_size[0] * 0.25 if self._calibration else 20
+            same = candidate.card.code == previous.card.code and distance < tolerance
+        if same and candidate is not None:
+            self._auto_found.append(candidate)
+            self._auto_found_revisions[candidate.polygon] = (job[2], job[3])
+        if same or self._auto_attempts >= 3:
+            finished = self._auto_regions.pop(0)
+            self._auto_region_revisions.pop(finished, None)
+            self._auto_proposals.pop(finished, None)
+            self._auto_attempts = 0
+            self._auto_previous = None
+        self._auto_next_attempt = time.monotonic() + 0.2
+        if self._auto_regions:
+            return
+        if len(self._auto_found) == 1:
+            self._display_recognition(
+                RecognitionResult(tuple(self._auto_found), result.elapsed_ms, True)
+            )
+            self._set_auto_status("auto_confirmed")
+        elif self._auto_found:
+            self._candidates = tuple(self._auto_found)
+            self._candidate_selector.blockSignals(True)
+            self._candidate_selector.clear()
+            for item in self._candidates:
+                self._candidate_selector.addItem(f"{item.card.code}  {item.card.name}")
+            self._candidate_selector.setCurrentIndex(-1)
+            self._candidate_selector.setEnabled(True)
+            self._candidate_selector.blockSignals(False)
+            self._set_auto_status("auto_multiple", count=len(self._auto_found))
+        else:
+            self._set_auto_status("auto_uncertain")
 
     def _recognize_at(self, x: float, y: float) -> None:
         click = (x, y)
@@ -1142,7 +1837,156 @@ class MainWindow(QMainWindow):
         )
         self._submit_recognition(center, region)
 
+    def _set_back_status(self, key: str) -> None:
+        self._back_status_key = key
+        self._back_status.setText(tr(self._language, key))
+
+    def _update_setup_status(self) -> None:
+        stage = self._setup.stage if self._setup is not None else None
+        self._setup_steps.set_stage(stage, self._language)
+        registering = self._calibration is None and stage != SetupStage.READY
+        self._image_area.setCurrentWidget(self._setup_panel if registering else self._card_image)
+        self._auto_status.setVisible(not registering)
+        calibration = self._setup.calibration if self._setup is not None else self._calibration
+        key = "guided_wait_camera" if stage is None else "guided_" + stage.value
+        self._setup_title.setText(tr(self._language, key))
+        instruction = key + "_instructions"
+        self._setup_instruction.setText(tr(self._language, instruction))
+        hint_key = "guided_start_hint" if stage is None else "guided_auto_hint"
+        if stage == SetupStage.FRONT and not self._index_ready:
+            hint_key = "guided_index"
+        capture_error = stage == SetupStage.BACK and self._back_capture_error
+        if capture_error:
+            hint_key = "guided_back_capture_error"
+        self._setup_hint.setText(("" if capture_error else "●  ") + tr(self._language, hint_key))
+        self._setup_hint.setVisible(stage in (None, SetupStage.FRONT) or capture_error)
+        if self._setup_hint.property("error") != capture_error:
+            self._setup_hint.setProperty("error", capture_error)
+            self._setup_hint.style().unpolish(self._setup_hint)
+            self._setup_hint.style().polish(self._setup_hint)
+        self._confirm_back_button.setText(tr(self._language, "guided_back_confirm"))
+        self._confirm_back_button.setVisible(stage == SetupStage.BACK)
+        region = self._setup.back_capture_region if self._setup is not None else None
+        self._confirm_back_button.setEnabled(
+            stage == SetupStage.BACK
+            and region is not None
+            and self._latest_frame is not None
+            and all(
+                0 <= x <= self._latest_frame.shape[1] and 0 <= y <= self._latest_frame.shape[0]
+                for x, y in region
+            )
+        )
+        if calibration is None:
+            self._size_status.setText(tr(self._language, "guided_size_pending"))
+        else:
+            short, long = calibration.card_size
+            self._size_status.setText(tr(self._language, "size_selected", short=short, long=long))
+        if self._back_pattern is None:
+            self._back_status.setText(tr(self._language, "guided_back_pending"))
+        else:
+            mode_key = (
+                "back_solid" if self._back_pattern.mode.value == "solid" else "back_patterned"
+            )
+            self._back_status.setText(
+                tr(self._language, "guided_back_registered", mode=tr(self._language, mode_key))
+            )
+
+    def _advance_setup(self, frame: Image, now: float) -> None:
+        setup = self._setup
+        assert setup is not None
+        setup.observe(frame, now)
+        self._video.set_setup_active(True)
+        self._update_setup_status()
+        self._video.set_selection(
+            None,
+            analysis_region=(
+                setup.back_capture_region if setup.stage == SetupStage.BACK else setup.guide
+            ),
+        )
+        if (
+            not self._index_ready
+            or self._setup_job is not None
+            or self._thread_pool.activeThreadCount() > 0
+        ):
+            return
+        request = setup.request(frame, now)
+        if request is None:
+            return
+        self._request_id += 1
+        self._setup_job = (self._request_id, setup, request)
+        task = _RecognitionTask(self._request_id, self._engine, request.frame, None, request.region)
+        task.signals.completed.connect(self._on_recognition_completed)
+        task.signals.failed.connect(self._on_recognition_failed)
+        self._thread_pool.start(task)
+
+    def _complete_setup_recognition(self, request_id: int, result: RecognitionResult) -> None:
+        job = self._setup_job
+        self._setup_job = None
+        if job is None or request_id != self._request_id or job[1] is not self._setup:
+            return
+        setup = job[1]
+        previous_stage = setup.stage
+        setup.complete(job[2], result)
+        if previous_stage == SetupStage.FRONT and setup.stage == SetupStage.BACK:
+            # Registration cards may reveal the deck; keep them out of the result UI.
+            self._clear_result()
+            assert setup.front is not None
+            self._video.set_selection(None, analysis_region=setup.back_capture_region)
+        self._update_setup_status()
+
+    def _confirm_setup_back(self) -> None:
+        setup = self._setup
+        if setup is None or setup.stage != SetupStage.BACK or self._latest_frame is None:
+            return
+        try:
+            setup.capture_back(self._latest_frame)
+        except ValueError:
+            self._back_capture_error = True
+            self._update_setup_status()
+            return
+        self._back_capture_error = False
+        self._clear_result()
+        assert setup.calibration is not None
+        self._apply_calibration(setup.calibration)
+        assert setup.pattern is not None and setup.back_region is not None
+        self._register_card_back(setup.pattern, setup.back_region)
+        self._setup = setup
+        self._video.set_selection(None)
+        self._auto_mode.setCurrentIndex(2)
+        self._reset_auto_baseline()
+        self._update_setup_status()
+
+    def _register_card_back(self, pattern: CardBackPattern, region: Polygon) -> None:
+        self._back_pattern, self._back_sample_region = pattern, region
+        rgb = cv2.cvtColor(pattern.image, cv2.COLOR_BGR2RGB)
+        h, w = rgb.shape[:2]
+        image = QImage(rgb.data, w, h, w * 3, QImage.Format.Format_RGB888)
+        self._back_preview.setPixmap(
+            QPixmap.fromImage(image.copy()).scaled(
+                36,
+                54,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+        self._set_back_status("back_registered")
+        self._reset_auto_baseline()
+        self._update_setup_status()
+
+    def _clear_back_pattern(self, *, reset: bool = True) -> None:
+        self._back_pattern = None
+        self._back_sample_region = None
+        self._back_preview.clear()
+        self._set_back_status("back_unset")
+        if reset:
+            self._reset_auto_baseline()
+
     def _submit_recognition(self, click: Point, region: Polygon | None) -> None:
+        if self._setup is not None and self._setup.stage != SetupStage.READY:
+            return
+        if self._auto_mode.currentIndex() != 0:
+            self._auto_mode.setCurrentIndex(0)
+        self._cancel_auto_requests()
         self._last_click = click
         self._last_region = region
         self._video.set_selection(click, analysis_region=region)
@@ -1167,8 +2011,17 @@ class MainWindow(QMainWindow):
         self._thread_pool.start(task)
 
     def _on_recognition_completed(self, request_id: int, result: RecognitionResult) -> None:
+        if self._setup_job is not None and self._setup_job[0] == request_id:
+            self._complete_setup_recognition(request_id, result)
+            return
+        if self._auto_job is not None and self._auto_job[0] == request_id:
+            self._complete_auto_recognition(request_id, result)
+            return
         if request_id != self._request_id:
             return
+        self._display_recognition(result)
+
+    def _display_recognition(self, result: RecognitionResult) -> None:
         self._candidates = result.candidates
         self._candidate_selector.blockSignals(True)
         self._candidate_selector.clear()
@@ -1190,6 +2043,14 @@ class MainWindow(QMainWindow):
         self._set_status("recognition_complete", guidance=guidance, elapsed=result.elapsed_ms)
 
     def _on_recognition_failed(self, request_id: int, message: str) -> None:
+        if self._setup_job is not None and self._setup_job[0] == request_id:
+            self._setup_job[1].failed()
+            self._setup_job = None
+            self._set_status("recognition_failed", message=message)
+            return
+        if self._auto_job is not None and self._auto_job[0] == request_id:
+            self._complete_auto_recognition(request_id, RecognitionResult((), 0, False))
+            return
         if request_id == self._request_id:
             self._video.set_selection(None)
             self._set_status("recognition_failed", message=message)
