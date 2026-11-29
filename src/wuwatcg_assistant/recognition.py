@@ -127,6 +127,8 @@ class RecognitionEngine:
         card_size: tuple[float, float] | None = None,
         change_mask: Image | None = None,
         allowed_regions: tuple[Polygon, ...] | None = None,
+        excluded_regions: tuple[Polygon, ...] = (),
+        find_instances: bool = False,
     ) -> RecognitionResult:
         started = time.perf_counter()
         if not self._index:
@@ -148,8 +150,13 @@ class RecognitionEngine:
             nfeatures=self.config.frame_features
         )
         feature_mask = None
-        if allowed_regions is not None:
-            feature_mask = polygon_mask((gray.shape[1], gray.shape[0]), allowed_regions)
+        if allowed_regions is not None or excluded_regions:
+            feature_mask = (
+                polygon_mask((gray.shape[1], gray.shape[0]), allowed_regions)
+                if allowed_regions is not None
+                else np.full(gray.shape, 255, dtype=np.uint8)
+            )
+            feature_mask[polygon_mask((gray.shape[1], gray.shape[0]), excluded_regions) > 0] = 0
             feature_mask = feature_mask[
                 offset_y : offset_y + feature_image.shape[0],
                 offset_x : offset_x + feature_image.shape[1],
@@ -181,6 +188,7 @@ class RecognitionEngine:
                 frame_descriptors,
                 click,
                 frame_size=(gray.shape[1], gray.shape[0]),
+                repeated_card_size=card_size if find_instances else None,
             )
             if candidate is None:
                 continue
@@ -211,6 +219,57 @@ class RecognitionEngine:
             top, _elapsed_ms(started), self._is_confident(top, require_click=click is not None)
         )
 
+    def recognize_visible(
+        self,
+        frame: Image,
+        card_size: tuple[float, float],
+        allowed_regions: tuple[Polygon, ...],
+        limit: int = 8,
+    ) -> RecognitionResult:
+        """Find separate card instances, including repeated copies of the same ID.
+
+        Competing identities at the same location must still pass the normal
+        confidence margin; distinct cards must not compete with one another.
+        """
+        started = time.perf_counter()
+        if not allowed_regions:
+            return RecognitionResult((), _elapsed_ms(started), False)
+        points = np.asarray(allowed_regions).reshape(-1, 2)
+        left, top = points.min(axis=0)
+        right, bottom = points.max(axis=0)
+        region: Polygon = ((left, top), (right, top), (right, bottom), (left, bottom))
+        excluded: list[Polygon] = []
+        visible: list[RecognitionCandidate] = []
+        for _ in range(limit):
+            result = self.recognize(
+                frame,
+                None,
+                limit=max(3, len(self.catalog.cards)),
+                region=region,
+                card_size=card_size,
+                allowed_regions=allowed_regions,
+                excluded_regions=tuple(excluded),
+                find_instances=True,
+            )
+            if result.primary is None:
+                break
+            for first in result.candidates:
+                if any(polygons_overlap(first.polygon, region) for region in excluded):
+                    continue
+                competitors = tuple(
+                    candidate
+                    for candidate in result.candidates
+                    if polygons_overlap(first.polygon, candidate.polygon)
+                )
+                if self._is_confident(competitors, require_click=False):
+                    visible.append(first)
+                excluded.append(first.polygon)
+                if len(excluded) >= limit:
+                    break
+            if len(excluded) >= limit:
+                break
+        return RecognitionResult(tuple(visible), _elapsed_ms(started), bool(visible))
+
     def _match_reference(
         self,
         reference: _IndexedVariant,
@@ -218,15 +277,36 @@ class RecognitionEngine:
         frame_descriptors: NDArray[Any],
         click: Point | None,
         frame_size: tuple[int, int],
+        repeated_card_size: tuple[float, float] | None = None,
     ) -> RecognitionCandidate | None:
-        pairs = self._matcher.knnMatch(reference.descriptors, frame_descriptors, k=2)
-        good = [
-            first
-            for pair in pairs
-            if len(pair) == 2
-            for first, second in [pair]
-            if first.distance < self.config.ratio_threshold * second.distance
-        ]
+        pairs = self._matcher.knnMatch(
+            reference.descriptors, frame_descriptors, k=4 if repeated_card_size else 2
+        )
+        good = []
+        for pair in pairs:
+            if len(pair) < 2:
+                continue
+            first = pair[0]
+            alternatives = pair[1:]
+            if repeated_card_size is not None:
+                origin = np.asarray(frame_keypoints[first.trainIdx].pt)
+                # Identical copies produce equally good matches at different
+                # locations. Compare against a different feature instead of
+                # rejecting both copies by the ordinary nearest-neighbor ratio.
+                alternatives = [
+                    match
+                    for match in alternatives
+                    if not (
+                        match.distance <= first.distance * 1.01 + 0.01
+                        and np.linalg.norm(origin - frame_keypoints[match.trainIdx].pt)
+                        > repeated_card_size[0] * 0.65
+                    )
+                ]
+            if (
+                alternatives
+                and first.distance < self.config.ratio_threshold * alternatives[0].distance
+            ):
+                good.append(first)
         if len(good) < self.config.minimum_good_matches:
             return None
 
@@ -354,6 +434,12 @@ class RecognitionEngine:
         if len(candidates) == 1:
             return True
         return first.score >= candidates[1].score * self.config.confident_score_margin
+
+
+def polygons_overlap(first: Polygon, second: Polygon) -> bool:
+    a, b = np.asarray(first, np.float32), np.asarray(second, np.float32)
+    area, _ = cv2.intersectConvexConvex(a, b)
+    return bool(area > min(cv2.contourArea(a), cv2.contourArea(b)) * 0.5)
 
 
 def polygon_mask(frame_size: tuple[int, int], regions: tuple[Polygon, ...]) -> Image:

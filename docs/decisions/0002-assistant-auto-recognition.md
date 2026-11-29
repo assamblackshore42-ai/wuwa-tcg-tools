@@ -1,7 +1,7 @@
 # アシスタントのカード自動認識の仕様案
 
 - 作成日: 2026-10-16
-- 状態: 初版を実装。実カメラによる精度・性能評価は未実施
+- 状態: 差分テストの仕様として維持。自動認識は[定期認識方式](0003-action-area-periodic-recognition.md)へ移行。実カメラ評価は未実施
 - 検討ブランチ: `codex/assistant-auto-recognition-design`
 - 対象: `src/wuwatcg_assistant/`
 

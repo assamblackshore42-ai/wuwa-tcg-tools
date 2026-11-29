@@ -6,6 +6,8 @@
 crates/target
 crates/match-core-wasm/pkg
 .tools
+apps/assistant-web/public/runtime
+apps/assistant-web/public/fixtures
 apps/match-manager-web/tests/generated
 **/test-results
 pnpm-lock.yaml

@@ -7,6 +7,11 @@
     "pnpm": ">=11 <12"
   },
   "scripts": {
+    "assistant-web:prepare": "node scripts/prepare-assistant-web.mjs",
+    "assistant-web:fixtures": "uv run python scripts/generate-assistant-fixtures.py",
+    "assistant-web:dev": "pnpm --filter @wuwatcg/assistant-web dev",
+    "assistant-web:e2e": "pnpm --filter @wuwatcg/assistant-web test:e2e",
+    "assistant-web:baseline": "uv run python scripts/benchmark-assistant.py",
     "match-ui:check": "pnpm --filter @wuwatcg/match-ui check",
     "match-core:wasm": "node scripts/build-match-wasm.mjs",
     "match-manager-web:dev": "pnpm match-core:wasm && pnpm --filter @wuwatcg/match-manager-web dev",

@@ -1,4 +1,6 @@
 .venv/
+.cache/
+experiments/
 node_modules/
 .pnpm-store/
 *.tsbuildinfo
@@ -8,6 +10,10 @@ apps/match-manager/src-tauri/target/
 crates/target/
 crates/match-core-wasm/pkg/
 .tools/
+apps/assistant-web/public/runtime/
+apps/assistant-web/public/fixtures/
+apps/assistant-web/test-results/
+apps/assistant-web/playwright-report/
 .wrangler/
 apps/match-manager-web/dist/
 apps/match-manager-web/tests/generated/

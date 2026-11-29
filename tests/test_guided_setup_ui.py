@@ -315,6 +315,8 @@ def test_real_workers_complete_setup_and_detect_a_flip(qtbot, scene, patterned):
     qtbot.addWidget(window)
     window._engine = engine
     window._index_ready = True
+    for action in window._recognition_zone_actions.values():
+        action.setChecked(True)
     window._on_camera_opened("")
     with patch("wuwatcg_assistant.ui.time.monotonic", return_value=0) as clock:
         for frame, times in ((front, (0.0, 1.0, 1.7, 2.4)), (back, (3.0, 4.0, 4.7, 5.4))):
@@ -331,6 +333,7 @@ def test_real_workers_complete_setup_and_detect_a_flip(qtbot, scene, patterned):
         for now in (6.0, 6.5):
             clock.return_value = now
             window._on_frame(back)
+            qtbot.waitUntil(lambda: window._auto_job is None, timeout=10_000)
         flipped = np.full_like(front, 35)
         flipped[135:345, 245:395] = front[180:390, 245:395]
         for now in (7.0, 7.5, 8.0, 8.5):

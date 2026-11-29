@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -7,7 +9,7 @@ from typing import Any, Protocol
 import cv2
 import numpy as np
 from numpy.typing import NDArray
-from PySide6.QtCore import QObject, Signal, Slot
+from PySide6.QtCore import QObject, QTimer, Signal, Slot
 from PySide6.QtGui import QImage
 from PySide6.QtMultimedia import (
     QCamera,
@@ -17,6 +19,10 @@ from PySide6.QtMultimedia import (
     QVideoFrame,
     QVideoSink,
 )
+
+from .directshow import DIRECTSHOW_PREFIX, DirectShowCapture, enumerate_directshow_devices
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,17 +71,24 @@ class CameraController(QObject):
         self._capture_session.setVideoSink(self._video_sink)
         self._camera: QCamera | None = None
         self._active_device_id: bytes | None = None
+        self._directshow: DirectShowCapture | None = None
+        self._directshow_names: dict[bytes, str] = {}
+        self._directshow_received_frame = False
+        self._directshow_last_frame_at = 0.0
+        self._directshow_timer = QTimer(self)
+        self._directshow_timer.setInterval(33)
+        self._directshow_timer.timeout.connect(self._poll_directshow)
 
     @property
     def is_active(self) -> bool:
-        return self._camera is not None
+        return self._camera is not None or self._directshow is not None
 
     @property
     def active_device_id(self) -> bytes | None:
         return self._active_device_id
 
     def video_inputs(self) -> tuple[VideoInputDevice, ...]:
-        return tuple(
+        qt_devices = tuple(
             VideoInputDevice(
                 device_id=bytes(device.id().data()),
                 name=device.description(),
@@ -83,9 +96,27 @@ class CameraController(QObject):
             )
             for device in QMediaDevices.videoInputs()
         )
+        try:
+            directshow_devices = enumerate_directshow_devices()
+        except (OSError, RuntimeError):
+            logger.exception("DirectShow camera enumeration failed")
+            directshow_devices = ()
+        self._directshow_names = {device.device_id: device.name for device in directshow_devices}
+        return qt_devices + tuple(
+            VideoInputDevice(device.device_id, f"{device.name} (DirectShow)", False)
+            for device in directshow_devices
+        )
 
     def start(self, device_id: bytes) -> None:
         self.stop()
+        if device_id.startswith(DIRECTSHOW_PREFIX):
+            self._active_device_id = device_id
+            self._directshow_received_frame = False
+            self._directshow_last_frame_at = time.monotonic()
+            self._directshow = DirectShowCapture(device_id)
+            self._directshow.start()
+            self._directshow_timer.start()
+            return
         camera_device = self._find_device(device_id)
         if camera_device is None:
             self.camera_error.emit("選択したカメラがWindows上で見つかりません。")
@@ -103,6 +134,11 @@ class CameraController(QObject):
         camera.start()
 
     def stop(self) -> None:
+        self._directshow_timer.stop()
+        directshow, self._directshow = self._directshow, None
+        self._active_device_id = None
+        if directshow is not None:
+            directshow.stop()
         if self._camera is None:
             return
         camera = self._camera
@@ -111,6 +147,30 @@ class CameraController(QObject):
         camera.stop()
         self._capture_session.setCamera(None)  # type: ignore[arg-type]
         camera.deleteLater()
+
+    @Slot()
+    def _poll_directshow(self) -> None:
+        worker = self._directshow
+        if worker is None:
+            return
+        frame, error = worker.take_update()
+        now = time.monotonic()
+        if error is None and frame is None and now - self._directshow_last_frame_at >= 10:
+            error = "DirectShowカメラから10秒間映像を取得できませんでした。"
+        if error is not None:
+            self.stop()
+            self.camera_error.emit(error)
+            return
+        if frame is None:
+            return
+        self._directshow_last_frame_at = now
+        if not self._directshow_received_frame:
+            self._directshow_received_frame = True
+            name = self._directshow_names.get(self._active_device_id or b"", "DirectShow")
+            height, width = frame.shape[:2]
+            self.camera_opened.emit(f"{name} を使用中 ({width}x{height})")
+        if self._directshow is worker:
+            self.frame_ready.emit(frame)
 
     def _find_device(self, device_id: bytes) -> QCameraDevice | None:
         return next(

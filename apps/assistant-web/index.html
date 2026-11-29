@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Wuwa TCG · 認識ラボ</title>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <span class="eyebrow">WUWA TCG ASSISTANT / LOCAL PROTOTYPE</span>
+          <h1>ブラウザ認識ラボ</h1>
+        </div>
+        <span class="badge">LOCAL · SIFT / WASM</span>
+      </header>
+      <p class="intro">
+        デスクトップと同じ認識エンジンをブラウザ内で実行します。映像は外部に送信しません。
+      </p>
+      <section class="panel setup">
+        <div class="toolbar">
+          <button id="initialize" class="primary">認識エンジンを準備</button>
+          <button id="reset">エンジンを再起動</button>
+          <span id="status" role="status" aria-live="polite">準備ボタンを押してください</span>
+        </div>
+        <p id="initialization">
+          初回はPython / OpenCVの読み込みと198枚の参照索引作成に時間がかかります。
+        </p>
+        <p id="error" role="alert" hidden></p>
+      </section>
+      <div class="workspace">
+        <section class="panel capture">
+          <h2>認識する映像</h2>
+          <div class="toolbar">
+            <label class="file-button"
+              >画像を開く<input id="image" type="file" accept="image/*"
+            /></label>
+            <button id="camera">カメラを開始</button>
+            <button id="stop-camera" disabled>カメラを停止</button>
+            <label
+              >カメラ<select id="camera-device">
+                <option value="">既定のカメラ</option>
+              </select></label
+            >
+          </div>
+          <video id="video" muted playsinline hidden></video>
+          <div class="viewport">
+            <canvas id="preview" width="960" height="720" aria-label="入力画像"></canvas>
+            <canvas
+              id="overlay"
+              width="960"
+              height="720"
+              aria-label="ドラッグして認識範囲を選択"
+            ></canvas>
+            <span id="placeholder">画像を開くか、カメラを開始してください</span>
+          </div>
+          <div class="toolbar controls">
+            <button id="recognize" class="primary" disabled>1回認識する</button>
+            <label><input id="automatic" type="checkbox" disabled />連続認識</label>
+            <label
+              >間隔<select id="interval">
+                <option value="500">500 ms</option>
+                <option value="1000" selected>1,000 ms</option>
+                <option value="2000">2,000 ms</option>
+              </select></label
+            >
+            <label
+              >入力の最大辺<select id="max-edge">
+                <option value="960" selected>960 px</option>
+                <option value="1280">1,280 px</option>
+                <option value="1920">1,920 px</option>
+              </select></label
+            >
+            <button id="clear-roi">範囲を解除</button>
+          </div>
+          <p class="hint">
+            映像上をドラッグすると、その範囲だけを照合します。連続認識は処理完了後に指定間隔を空け、処理を重ねません。
+          </p>
+        </section>
+        <aside class="panel results">
+          <h2>認識結果</h2>
+          <div id="verdict" role="status">入力待ち</div>
+          <img id="card-image" alt="認識された参照カード" hidden />
+          <div class="metrics">
+            <div><span>認識処理</span><strong id="recognition-ms">—</strong></div>
+            <div><span>画面側の待ち時間</span><strong id="total-ms">—</strong></div>
+            <div><span>認識 p50 / p95</span><strong id="percentiles">—</strong></div>
+            <div><span>Wasmヒープ確保量</span><strong id="heap">—</strong></div>
+          </div>
+          <p class="hint">
+            認識処理はPython側、待ち時間は切り出し・転送・結果受信を含みます。ヒープはWasmの確保領域で、アプリ全体の使用メモリではありません。
+          </p>
+          <pre id="result" aria-label="認識の詳細">まだ測定していません</pre>
+        </aside>
+      </div>
+      <section class="panel benchmark">
+        <h2>同じ入力で比較する</h2>
+        <p>
+          透視変形・回転・遮蔽・無地・ノイズの5入力で測定します。各入力の最初の1回をウォームアップとして除外します。合成画像の結果であり、実カメラでの精度を示すものではありません。
+        </p>
+        <div class="toolbar">
+          <label
+            >入力<select id="fixture">
+              <option value="">比較画像を選択</option>
+            </select></label
+          >
+          <label
+            >各入力の測定回数<select id="repetitions">
+              <option value="1">1回</option>
+              <option value="3" selected>3回</option>
+              <option value="5">5回</option>
+            </select></label
+          >
+          <button id="benchmark" disabled>比較テストを実行</button>
+          <button id="stop-benchmark" disabled>テストを停止</button>
+          <button id="download" disabled>測定JSONを保存</button>
+          <button id="clear-measurements">測定をクリア</button>
+        </div>
+        <p class="hint">統計・表・保存対象は直近500回の測定です。</p>
+        <p id="benchmark-status" role="status">
+          先に pnpm assistant-web:fixtures で比較画像を生成してください。
+        </p>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>入力</th>
+                <th>期待値</th>
+                <th>結果</th>
+                <th>判定</th>
+                <th>認識</th>
+                <th>待ち時間</th>
+              </tr>
+            </thead>
+            <tbody id="samples"></tbody>
+          </table>
+        </div>
+      </section>
+      <footer>
+        ローカル性能検証用 · カード登録・裏面判定・自動追跡・対戦管理の統合は対象外です。
+      </footer>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
